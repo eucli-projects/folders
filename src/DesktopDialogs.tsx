@@ -64,10 +64,6 @@ export function IconAppearancePanel(props: {
   const iconFetchEnabled = props.targetKind === 'url' ? Boolean(props.onFetchWebIcons) && props.systemIconEnabled : props.systemIconEnabled
   const iconFetchTitle = iconFetchEnabled ? undefined : props.systemIconDisabledText
   const handleFetchIcon = props.targetKind === 'url' ? props.onFetchWebIcons : props.onFetchSystemIcon
-  const webIconProgressText = props.webIconDiscovery.active
-    ? props.webIconDiscovery.found > 0 ? `已发现并保存 ${props.webIconDiscovery.found} 个网页图标，正在继续解析...` : '正在解析网页图标，发现后会立即保存并显示...'
-    : ''
-
   return (
     <Paper elevation={0} sx={theme => ({ p: 2, borderRadius: 3, bgcolor: alpha(theme.palette.primary.main, 0.045), border: `1px solid ${alpha(theme.palette.primary.main, 0.12)}` })}>
       <Stack spacing={1.75}>
@@ -98,7 +94,6 @@ export function IconAppearancePanel(props: {
               <Button startIcon={<RestartAltRoundedIcon />} onClick={() => props.onChangeDraft(defaultDesktopIcon)} disabled={props.busy}>默认图标</Button>
               <Button onClick={props.onReset} disabled={props.busy}>清除自定义</Button>
             </Stack>
-            {webIconProgressText ? <Typography variant="caption" color="text.secondary">{webIconProgressText}</Typography> : null}
           </Stack>
         </Box>
         {defaultSelected ? (

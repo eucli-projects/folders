@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"sort"
 	"strings"
+	"time"
 )
 
 // Missing provenance means an existing v10 item. Never assume that a domain-like
@@ -35,6 +35,7 @@ type metadataSelection struct {
 }
 
 type metadataRequest struct {
+	Revision  uint64              `json:"revision"`
 	ID        string              `json:"id"`
 	Selection []metadataSelection `json:"selection"`
 }
@@ -65,25 +66,14 @@ func (svc *service) metadataRPC(method string, params json.RawMessage) (any, err
 		return nil, errors.New("网页解析服务未运行")
 	}
 	if method == "collections.metadata.status" {
-		rows := make([]metadataStatus, 0, len(q.statuses))
-		for _, state := range q.statuses {
-			rows = append(rows, state)
-		}
-		sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
-		return rows, nil
+		return q.report(), nil
 	}
 	var req metadataRequest
 	if err := json.Unmarshal(params, &req); err != nil {
 		return nil, err
 	}
 	if method == "collections.metadata.dismiss" {
-		for id, state := range q.statuses {
-			if state.State != "pending" {
-				delete(q.statuses, id)
-			}
-		}
-		svc.changes.publish()
-		return true, nil
+		return q.acknowledge(req.Revision), nil
 	}
 	doc, err := svc.readCollections()
 	if err != nil {
@@ -158,9 +148,10 @@ func (svc *service) scheduleSelection(ws categoryWorkspace, req metadataRequest)
 			return nil, errors.New("请勿覆盖受保护的名称或图标")
 		}
 		delete(byID, pick.ID)
-		jobs = append(jobs, metadataJob{original: sources[pick.ID], fields: f, manual: true})
+		jobs = append(jobs, metadataJob{original: sources[pick.ID], fields: f})
 		ids = append(ids, pick.ID)
 	}
+	svc.metadata.beginReport(true, time.Now())
 	for _, job := range jobs {
 		svc.enqueueMetadata(job)
 	}

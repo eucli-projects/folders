@@ -26,7 +26,6 @@ type metadataJob struct {
 	ctx      context.Context
 	original collectionItem
 	fields   metadataFields
-	manual   bool
 }
 
 type metadataStatus struct {
@@ -38,12 +37,15 @@ type metadataStatus struct {
 }
 
 type metadataQueue struct {
-	cancel   map[string]context.CancelFunc
-	ctx      context.Context
-	wg       sync.WaitGroup
-	waiting  []metadataJob
-	running  int
-	statuses map[string]metadataStatus
+	revision       uint64
+	manual         bool
+	lastSubmission time.Time
+	cancel         map[string]context.CancelFunc
+	ctx            context.Context
+	wg             sync.WaitGroup
+	waiting        []metadataJob
+	running        int
+	statuses       map[string]metadataStatus
 }
 
 func (svc *service) startMetadata() func() {
@@ -62,6 +64,7 @@ func (svc *service) queueNewURL(item collectionItem) {
 	svc.forgetMetadata(item.ID)
 	fields := metadataFields{Title: item.WebNameSource == webDomain, Icon: item.Icon == nil && item.WebIconSource != webManual}
 	if !fields.empty() {
+		svc.metadata.beginReport(false, time.Now())
 		svc.enqueueMetadata(metadataJob{original: item, fields: fields})
 		svc.runMetadata()
 		svc.changes.publish()
@@ -74,14 +77,16 @@ func (svc *service) forgetMetadata(id string) {
 		cancel()
 		delete(q.cancel, id)
 	}
-	delete(q.statuses, id)
+	if q.discard(id) {
+		svc.changes.publish()
+	}
 }
 
 func (svc *service) enqueueMetadata(job metadataJob) {
 	q := &svc.metadata
 	item := job.original
 	job.ctx, q.cancel[item.ID] = context.WithCancel(q.ctx)
-	q.statuses[item.ID] = metadataStatus{ID: item.ID, Name: item.Name, State: "pending"}
+	q.record(metadataStatus{ID: item.ID, Name: item.Name, State: "pending"})
 	q.waiting = append(q.waiting, job)
 }
 
@@ -117,10 +122,10 @@ func (svc *service) executeMetadata(job metadataJob) {
 	q.cancel[id]()
 	delete(q.cancel, id)
 	status := svc.applyMetadata(job, result)
-	if (status.State == "done" && !job.manual) || status.State == "removed" {
-		delete(q.statuses, id)
+	if status.State == "removed" {
+		q.discard(id)
 	} else {
-		q.statuses[id] = status
+		q.record(status)
 	}
 	svc.changes.publish()
 	svc.runMetadata()

@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { createRoot } from 'react-dom/client'
 import { CssBaseline, ThemeProvider } from '@mui/material'
+import { ToastProvider } from './feedback/Toast'
 import { App } from './App'
 import { foldersTheme } from './theme'
 import './styles.css'
@@ -11,7 +12,7 @@ if (host) {
     <React.StrictMode>
       <ThemeProvider theme={foldersTheme}>
         <CssBaseline />
-        <App />
+        <ToastProvider><App /></ToastProvider>
       </ThemeProvider>
     </React.StrictMode>,
   )

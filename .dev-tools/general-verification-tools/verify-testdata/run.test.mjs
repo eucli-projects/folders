@@ -15,7 +15,7 @@ import {
 } from './run.mjs'
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-const EXPECTED = { dataSchemaVersion: 1, dataVersion: 9 }
+const EXPECTED = { dataSchemaVersion: 1, dataVersion: 10 }
 const ASSET_A = `wallpapers/${'a'.repeat(40)}.png`
 const ASSET_B = `wallpapers/${'b'.repeat(40)}.png`
 const ICON_ASSET = `icons/${'c'.repeat(40)}.png`
@@ -50,7 +50,7 @@ function makeDoc() {
   const folderWallpaper = makeWallpaper(ASSET_A)
   return {
     schemaVersion: 1,
-    dataVersion: 9,
+    dataVersion: 10,
     categoryOrder: ['all', 'folder', 'url', 'file'],
     categories: [
       {
@@ -89,7 +89,8 @@ function makeDoc() {
       },
     ],
     allView: {
-      items: [{ categoryId: 'folder', itemId: 'item-1', pageOrder: 0, layout: { x: 2, y: 2 } }],
+      groups: [{ id: 'default', name: '全部' }],
+      items: [{ groupId: 'default', categoryId: 'folder', itemId: 'item-1', pageOrder: 0, layout: { x: 2, y: 2 } }],
       desktop: { wallpaper: makeWallpaper(ASSET_B), iconLayout: { rowGap: 0, columnGap: 0, iconScale: 0.75 } },
     },
     uiState: { activeCategoryId: 'all', groupIdByCategory: { all: 'default', folder: 'default', url: '', file: '' } },
@@ -109,13 +110,13 @@ test('assertHealthPayload 校验基底字段与数据版本', () => {
     assertHealthPayload({
       ok: true,
       dataDir: 'D:/data',
-      data: { ok: true, schemaVersion: 1, dataVersion: 9 },
+      data: { ok: true, schemaVersion: 1, dataVersion: 10 },
     }, EXPECTED),
-    { dataDir: 'D:/data', schemaVersion: 1, dataVersion: 9 },
+    { dataDir: 'D:/data', schemaVersion: 1, dataVersion: 10 },
   )
   assert.throws(() => assertHealthPayload(null, EXPECTED), /不是对象/u)
   assert.throws(
-    () => assertHealthPayload({ ok: false, dataDir: 'x', data: { ok: true, schemaVersion: 1, dataVersion: 9 } }, EXPECTED),
+    () => assertHealthPayload({ ok: false, dataDir: 'x', data: { ok: true, schemaVersion: 1, dataVersion: 10 } }, EXPECTED),
     /ok 应为 true/u,
   )
   assert.throws(
@@ -124,7 +125,7 @@ test('assertHealthPayload 校验基底字段与数据版本', () => {
   )
   assert.throws(
     () => assertHealthPayload({ ok: true, dataDir: 'x', data: { ok: true, schemaVersion: 1, dataVersion: 8 } }, EXPECTED),
-    /dataVersion 应为 9/u,
+    /dataVersion 应为 10/u,
   )
 })
 
@@ -134,7 +135,7 @@ test('assertCategoryMatchesFixture 忽略键序并逐字段校验', () => {
   const view = {
     id: 'folder',
     schemaVersion: 1,
-    dataVersion: 9,
+    dataVersion: 10,
     groups: [{ name: '默认', id: 'default' }],
     items: fixtureCategory.items.map((item) => ({
       id: item.id,
@@ -176,9 +177,11 @@ test('assertAllViewMatchesFixture 校验来源引用、页序与桌面状态', (
   const view = {
     id: 'all',
     schemaVersion: 1,
-    dataVersion: 9,
+    dataVersion: 10,
+    groups: doc.allView.groups,
     items: [
       {
+        groupId: 'default',
         id: 'all-folder-derived',
         sourceCategoryId: 'folder',
         sourceItemId: 'item-1',
@@ -224,7 +227,7 @@ test('assertWallpaperDeckPayload 校验分类顺序、预设与素材引用', ()
   const doc = makeDoc()
   const deck = {
     schemaVersion: 1,
-    dataVersion: 9,
+    dataVersion: 10,
     categories: doc.categoryOrder.map((categoryId) => ({
       categoryId,
       wallpaper: categoryId === 'all'
@@ -245,7 +248,7 @@ test('assertWallpaperDeckPayload 校验分类顺序、预设与素材引用', ()
   brokenDoc.categories[1].desktop.wallpaper.activeId = 'missing'
   const brokenDeck = {
     schemaVersion: 1,
-    dataVersion: 9,
+    dataVersion: 10,
     categories: brokenDoc.categoryOrder.map((categoryId) => ({
       categoryId,
       wallpaper: categoryId === 'all'

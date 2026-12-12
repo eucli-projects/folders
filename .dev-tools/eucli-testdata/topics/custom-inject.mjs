@@ -185,6 +185,7 @@ function applyAllView(doc, spec) {
     return
   }
   const record = {
+    groupId: doc.uiState.groupIdByCategory.all,
     categoryId: spec.categoryId,
     itemId: spec.itemId,
     pageOrder: spec.pageOrder,

@@ -1,3 +1,5 @@
+import { ExternalAccessSettings } from './ExternalAccessSettings'
+import { useCollectionChanges } from './useCollectionChanges'
 import * as React from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -68,7 +70,7 @@ import { wallpaperDeckFromWorkspace, wallpaperDeckWithWorkspace } from './deskto
 import { createDesktopWallpaperPreset, upsertDesktopWallpaperPresetView } from './desktopWallpaperPresets'
 import { isContainerDropTargetActive, resolveDesktopDragMode, resolveDesktopDropIntent } from './desktopDragState'
 import type { ContainerGridApi, ContainerGridPlacement } from './folder-grid/ContainerGridCanvas'
-import { buildAllDesktopGridEntries, buildDesktopGridEntries, filterDesktopGridEntries } from './folder-grid/desktopEntries'
+import { buildDesktopGridEntries, filterDesktopGridEntries } from './folder-grid/desktopEntries'
 import { groupContainerCount, groupIdForPage, groupItemCount } from './groupMembership'
 import { rememberGroupSelection, resolveGroupSelection, type GroupSelectionByCategory } from './groupSelection'
 import { assertItemCreationTarget, containerItemCreationTarget, desktopItemCreationTarget, type ItemCreationTarget } from './itemCreationTarget'
@@ -316,9 +318,18 @@ export function App() {
     })
   }, [activeCategoryId, client, groupId, groupIdByCategory, loadCategory, saveUIState, uiStateFromSelection])
 
+  const refreshExternal = React.useCallback((next: CategoryWorkspaceView) => {
+    setDoc(next)
+    setGroupIdByCategory(next.uiState.groupIdByCategory)
+    setContextMenu(null)
+    setContainerView(view => next.containers.find(c => c.id === view?.id) ?? null)
+    setAllViewSelectorOpen(false)
+  }, [])
+  const syncError = useCollectionChanges(client, activeCategoryId, phase !== 'ready' || busy || !!desktopDrag || !!containerExtractDrag, refreshExternal)
+
   useCollectionShortcutNavigation({
-    enabled: phase === 'ready',
-    groupNavigationEnabled: !isAllView,
+    enabled: phase === 'ready' && !busy && !allViewSelectorOpen && !groupEditorOpen && !confirm && !settingsOpen && !editing && !containerEditorOpen,
+    groupNavigationEnabled: doc.groups.length > 1,
     workspace: doc,
     activeCategoryId,
     groupId,
@@ -653,10 +664,10 @@ export function App() {
   }
 
   async function removeItem(item: CollectionItem) {
-    if (!client || !activeCategory) return
+    if (!client) return
     setBusy(true)
     try { setDoc(await client.request<CategoryWorkspaceView>('collections.items.remove', requestParams({ id: item.id }))); setConfirm(null); setContextMenu(null) }
-    catch (e) { showToast(errorMessage(e, `删除${activeCategory.singularLabel}失败`), 'error') }
+    catch (e) { showToast(errorMessage(e, `删除${activeViewCategory.singularLabel}失败`), 'error') }
     finally { setBusy(false) }
   }
 
@@ -671,18 +682,18 @@ export function App() {
   }
 
   async function moveItemToGroup(item: CollectionItem, targetGroupId: string) {
-    if (!client || isAllView || item.groupId === targetGroupId) return
+    if (!client || item.groupId === targetGroupId) return
     setBusy(true)
     try { setDoc(await client.request<CategoryWorkspaceView>('collections.items.move-to-group', requestParams({ id: item.id, groupId: targetGroupId }))); setContextMenu(null) }
-    catch (e) { showToast(errorMessage(e, '移动到分类失败'), 'error') }
+    catch (e) { showToast(errorMessage(e, '移动到分组失败'), 'error') }
     finally { setBusy(false) }
   }
 
   async function copyItemToGroup(item: CollectionItem, targetGroupId: string) {
-    if (!client || isAllView || item.groupId === targetGroupId) return
+    if (!client || item.groupId === targetGroupId) return
     setBusy(true)
     try { setDoc(await client.request<CategoryWorkspaceView>('collections.items.copy-to-group', requestParams({ id: item.id, groupId: targetGroupId }))); setContextMenu(null) }
-    catch (e) { showToast(errorMessage(e, '复制到分类失败'), 'error') }
+    catch (e) { showToast(errorMessage(e, '复制到分组失败'), 'error') }
     finally { setBusy(false) }
   }
 
@@ -1071,7 +1082,7 @@ export function App() {
   }
 
   async function saveGroup() {
-    if (!client || isAllView) return
+    if (!client) return
     const name = groupForm.name.trim()
     if (!name) { showToast('分组名称不能为空', 'error'); return }
     const id = groupForm.id || createGroupID()
@@ -1084,7 +1095,7 @@ export function App() {
   }
 
   async function removeGroup(group: CollectionGroup) {
-    if (!client || isAllView) return
+    if (!client) return
     setBusy(true)
     try {
       const nextDoc = await client.request<CategoryWorkspaceView>('collections.groups.remove', requestParams({ id: group.id }))
@@ -1094,7 +1105,7 @@ export function App() {
   }
 
   async function saveGroupOrder(groupOrder: string[]) {
-    if (!client || isAllView) return
+    if (!client) return
     setBusy(true)
     try {
       const nextDoc = await client.request<CategoryWorkspaceView>('collections.groups.order.save', requestParams({ groupOrder }))
@@ -1362,7 +1373,7 @@ export function App() {
     try {
       const candidates = await client.request<AllViewItemCandidate[]>('collections.all-view.candidates')
       setAllViewCandidates(candidates)
-      setAllViewSelection(Object.fromEntries(doc.items.map(item => [allViewSelectionKey(sourceCategoryIdForItem(item), sourceItemIdForItem(item)), true])))
+      setAllViewSelection(Object.fromEntries(doc.items.filter(item => item.groupId === groupId).map(item => [allViewSelectionKey(sourceCategoryIdForItem(item), sourceItemIdForItem(item)), true])))
       setAllViewSelectorOpen(true)
     } catch (e) { showToast(errorMessage(e, '加载可选图标失败'), 'error') }
     finally { setBusy(false) }
@@ -1375,21 +1386,9 @@ export function App() {
       .map(candidate => ({ categoryId: candidate.categoryId, itemId: candidate.item.id }))
     setBusy(true)
     try {
-      setDoc(await client.request<CategoryWorkspaceView>('collections.all-view.selection.save', { items }))
+      setDoc(await client.request<CategoryWorkspaceView>('collections.all-view.selection.save', { groupId, items }))
       setAllViewSelectorOpen(false)
     } catch (e) { showToast(errorMessage(e, '保存全部图标选择失败'), 'error') }
-    finally { setBusy(false) }
-  }
-
-  async function removeItemFromAllView(item: CollectionItem) {
-    if (!client) return
-    const sourceKey = allViewSelectionKey(sourceCategoryIdForItem(item), sourceItemIdForItem(item))
-    const items = doc.items
-      .filter(current => allViewSelectionKey(sourceCategoryIdForItem(current), sourceItemIdForItem(current)) !== sourceKey)
-      .map(current => ({ categoryId: sourceCategoryIdForItem(current), itemId: sourceItemIdForItem(current) }))
-    setBusy(true)
-    try { setDoc(await client.request<CategoryWorkspaceView>('collections.all-view.selection.save', { items })); setConfirm(null); setContextMenu(null) }
-    catch (e) { showToast(errorMessage(e, '从全部中移除图标失败'), 'error') }
     finally { setBusy(false) }
   }
 
@@ -1426,7 +1425,7 @@ export function App() {
     } catch (e) { showToast(errorMessage(e, activeCategory.pickError), 'error') }
   }
 
-  const allDesktopEntries = React.useMemo(() => isAllView ? buildAllDesktopGridEntries(doc) : buildDesktopGridEntries(doc, groupId), [doc, groupId, isAllView])
+  const allDesktopEntries = React.useMemo(() => buildDesktopGridEntries(doc, groupId), [doc, groupId])
   const filteredEntries = React.useMemo(() => filterDesktopGridEntries(doc, allDesktopEntries, groupId, search), [allDesktopEntries, doc, groupId, search])
   const visibleIconLayout = iconLayoutDraft || doc.desktop.iconLayout
   const externalDesktopDragPreview = containerExtractDrag?.mode === 'desktop' ? containerExtractDrag.desktopDrag : null
@@ -1478,6 +1477,7 @@ export function App() {
         onRestart={() => void connect({ restartBackend: true })}
       />
 
+      {syncError && <Alert severity="error">{syncError}</Alert>}
       <FolderGridCanvas
         category={activeViewCategory}
         workspace={doc}
@@ -1571,6 +1571,7 @@ export function App() {
       />
 
       <SettingsDialog
+        client={client}
         busy={busy}
         doc={doc}
         open={settingsOpen}
@@ -1601,6 +1602,7 @@ export function App() {
       />
 
       <AllViewSelectorDialog
+        groupName={selectedGroup?.name ?? ''}
         busy={busy}
         candidates={allViewCandidates}
         open={allViewSelectorOpen}
@@ -1667,7 +1669,7 @@ export function App() {
           const container = doc.containers.find(current => current.id === confirm.id)
           if (confirm.kind === 'group') void removeGroup({ id: confirm.id, name: confirm.label })
           else if (confirm.kind === 'container' && container) void removeContainer(container)
-          else if (confirm.kind === 'item' && item) void (isAllView ? removeItemFromAllView(item) : removeItem(item))
+          else if (confirm.kind === 'item' && item) void removeItem(item)
           else setConfirm(null)
         }}
       />
@@ -1725,7 +1727,7 @@ function TopBar(props: {
       }}
     >
       <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0, flexWrap: 'wrap', rowGap: 1 }}>
-        <GroupFilterSelect doc={props.doc} groupId={props.groupId} disabled={isAllView} onGroupChange={props.onGroupChange} />
+        <GroupFilterSelect doc={props.doc} groupId={props.groupId} disabled={!canEdit || props.busy || !props.doc.groups.length} onGroupChange={props.onGroupChange} />
         <ToggleButtonGroup
           exclusive
           size="small"
@@ -1757,20 +1759,18 @@ function TopBar(props: {
       />
 
       <Stack direction="row" spacing={1} alignItems="center" sx={{ justifySelf: { xs: 'stretch', md: 'end' }, flexWrap: 'wrap', rowGap: 1 }}>
-        {isAllView ? <Button variant="contained" startIcon={<AppsRoundedIcon />} onClick={props.onOpenAllViewSelector} disabled={!canEdit || props.busy}>选择图标</Button> : null}
+        {isAllView ? <Button variant="contained" startIcon={<AppsRoundedIcon />} onClick={props.onOpenAllViewSelector} disabled={!canEdit || props.busy || !props.selectedGroup}>选择图标</Button> : null}
         {!isAllView ? <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={props.onAdd} disabled={!canEdit || props.busy}>新增</Button> : null}
         {!isAllView ? <Button variant="text" startIcon={<Inventory2RoundedIcon />} onClick={props.onAddContainer} disabled={!canEdit || props.busy || !props.selectedGroup}>收纳夹</Button> : null}
-        {!isAllView ? (
-          <Button
-            variant="text"
-            startIcon={props.selectedGroup ? <EditRoundedIcon /> : <CreateNewFolderRoundedIcon />}
-            onClick={props.onOpenGroupEditor}
-            disabled={!canEdit}
-            sx={{ minWidth: 108 }}
-          >
-            {groupActionLabel}
-          </Button>
-        ) : null}
+        <Button
+          variant="text"
+          startIcon={props.selectedGroup ? <EditRoundedIcon /> : <CreateNewFolderRoundedIcon />}
+          onClick={props.onOpenGroupEditor}
+          disabled={!canEdit}
+          sx={{ minWidth: 108 }}
+        >
+          {groupActionLabel}
+        </Button>
         <Button variant="text" startIcon={<SettingsRoundedIcon />} onClick={props.onOpenSettings}>设置</Button>
         <WindowControlsDock standalone={props.launchInfo.standalone} />
       </Stack>
@@ -1789,7 +1789,7 @@ function WindowControlsDock(props: { standalone: boolean }) {
 
 function GroupFilterSelect(props: { disabled?: boolean; doc: CategoryWorkspaceView; groupId: string; onGroupChange(groupId: string): void }) {
   const [open, setOpen] = React.useState(false)
-  const control = (
+  return (
     <FormControl variant="filled" size="small" disabled={props.disabled} sx={{ width: { xs: 'calc(50% - 6px)', sm: 180 }, minWidth: 148 }}>
       <InputLabel id="folders-group-filter-label">分组</InputLabel>
       <Select
@@ -1814,17 +1814,10 @@ function GroupFilterSelect(props: { disabled?: boolean; doc: CategoryWorkspaceVi
       </Select>
     </FormControl>
   )
-  if (!props.disabled) return control
-  return (
-    <Tooltip title="全部视图不支持分组筛选">
-      <Box component="span" sx={{ display: 'inline-flex' }}>
-        {control}
-      </Box>
-    </Tooltip>
-  )
 }
 
 function AllViewSelectorDialog(props: {
+  groupName: string
   busy: boolean
   candidates: AllViewItemCandidate[]
   open: boolean
@@ -1843,8 +1836,8 @@ function AllViewSelectorDialog(props: {
       <DialogContent sx={{ p: 3 }}>
         <Stack spacing={2.25}>
           <Box>
-            <Typography variant="h2">选择全部图标</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>从已建立的文件夹、网址和文件图标中选择要显示在“全部”里的项目。</Typography>
+            <Typography variant="h2">选择图标 · {props.groupName}</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>只更改当前分组，同一收藏可显示在多个分组中。</Typography>
           </Box>
           <Paper elevation={0} sx={{ p: 1.25, borderRadius: 3, bgcolor: theme => alpha(theme.palette.primary.main, 0.06) }}>
             <ScrollArea sx={{ maxHeight: 420 }} viewportSx={{ display: 'grid', gap: 1 }}>
@@ -2059,7 +2052,7 @@ function GroupDialog(props: {
         <Stack spacing={2.25}>
           <Box>
             <Typography variant="h2">{props.form.id ? '编辑分组' : '创建分组'}</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>用分组把常用目录按场景收纳。</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{props.doc.id === 'all' ? '各分组可以独立选择图标，同一收藏可显示在多个组。' : '用分组把常用收藏按场景收纳。'}</Typography>
           </Box>
           <TextField
             label="分组名称"
@@ -2143,6 +2136,7 @@ function GroupDialog(props: {
 }
 
 function SettingsDialog(props: {
+  client: DirectClient | null
   assetUrl?(assetId: string): string
   busy: boolean
   doc: CategoryWorkspaceView
@@ -2174,7 +2168,7 @@ function SettingsDialog(props: {
         <Stack spacing={2.25}>
           <Box>
             <Typography variant="h2">设置</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>管理桌面图标、壁纸、数据目录和后台状态。</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>管理桌面图标、壁纸、外部控制、数据目录和后台状态。</Typography>
           </Box>
           <Paper elevation={0} sx={{ p: 2, borderRadius: 3, bgcolor: theme => alpha(theme.palette.primary.main, 0.06) }}>
             <Stack spacing={1.5}>
@@ -2330,6 +2324,7 @@ function SettingsDialog(props: {
             onSavePresetView={props.onSaveWallpaperPresetView}
             onSelectPreset={props.onSelectWallpaperPreset}
           />
+          {props.open && props.client && <ExternalAccessSettings client={props.client} />}
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5 }}>
             <InfoBlock label="当前数据目录" value={props.status?.dataDir || '读取中'} mono />
             <InfoBlock label="默认数据目录" value={props.status?.defaultDataDir || '读取中'} mono />
@@ -2372,9 +2367,11 @@ function ConfirmDialog(props: { busy: boolean; category: ViewCategoryDefinition;
         : `删除空分组“${props.confirm.label}”？删除后当前分类会暂时没有分组。`
     : props.confirm?.kind === 'container'
       ? `删除收纳夹“${props.confirm.label}”？夹内 ${containerItemCount} 个项目会移回桌面。`
+      : props.category.aggregate ? `从当前分组移除“${props.confirm?.label}”？原收藏和其他分组不会改变。`
       : `删除${props.category.singularLabel}“${props.confirm?.label || ''}”？`
-  const title = '确认删除'
-  const confirmLabel = '确认删除'
+  const removeReference = props.category.aggregate && props.confirm?.kind === 'item'
+  const title = removeReference ? '从当前分组移除' : '确认删除'
+  const confirmLabel = removeReference ? '移除' : '确认删除'
   return (
     <Dialog open={Boolean(props.confirm)} onClose={props.onClose} fullWidth maxWidth="xs">
       <DialogContent sx={{ p: 3 }}>

@@ -187,7 +187,7 @@ func (svc *service) migrateUIState() error {
 		return err
 	}
 	doc.UIState = defaultUIState(doc.Categories)
-	normalized, err := normalizeCollectionsDocWithOrder(doc, doc.CategoryOrder, dataVersion)
+	normalized, err := normalizeCollectionsDocWithOrder(doc, doc.CategoryOrder, 9)
 	if err != nil {
 		return err
 	}
@@ -311,7 +311,7 @@ func decodeV7CollectionsDoc(payload []byte) (collectionsDoc, error) {
 		}
 		categories = append(categories, workspace)
 	}
-	allView, err := decodeAllCategoryView(*input.AllView)
+	allView, err := decodeAllCategoryView(*input.AllView, *input.DataVersion)
 	if err != nil {
 		return collectionsDoc{}, err
 	}
@@ -359,7 +359,7 @@ func decodeV8CollectionsDoc(payload []byte) (collectionsDoc, error) {
 		}
 		categories = append(categories, workspace)
 	}
-	allView, err := decodeAllCategoryView(*input.AllView)
+	allView, err := decodeAllCategoryView(*input.AllView, *input.DataVersion)
 	if err != nil {
 		return collectionsDoc{}, err
 	}

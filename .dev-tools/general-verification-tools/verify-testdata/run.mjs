@@ -277,12 +277,14 @@ export function assertAllViewMatchesFixture(view, doc, expected) {
     view.items.length === doc.allView.items.length,
     `聚合视图条目数应为 ${doc.allView.items.length}，实际 ${view.items.length}`,
   )
+  assert(sameJson(view.groups, doc.allView.groups), '聚合视图分组与生成数据不一致')
   const expectedRefs = new Map(
-    doc.allView.items.map((item) => [`${item.categoryId}:${item.itemId}`, item]),
+    doc.allView.items.map((item) => [`${item.groupId}:${item.categoryId}:${item.itemId}`, item]),
   )
   for (const item of view.items) {
-    const key = `${item.sourceCategoryId}:${item.sourceItemId}`
+    const key = `${item.groupId}:${item.sourceCategoryId}:${item.sourceItemId}`
     const ref = expectedRefs.get(key)
+    expectedRefs.delete(key)
     assert(ref !== undefined, `聚合视图包含未知来源条目：${key}`)
     assert(
       item.pageOrder === ref.pageOrder,

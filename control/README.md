@@ -1,0 +1,12 @@
+> 归属：[仓库总入口](../README.md)
+
+# 外部控制协议
+
+仅用于本机收藏管理。桌面后端与命令行各自独立编译，共享对外操作清单和输入约束；不向外部开放内部通信、应用设置、Key 管理或系统目标打开操作。
+
+- 服务根地址为 `http://127.0.0.1:<设置中的端口>/api/v1/`，所有请求（含 `GET health`）均需 `Authorization: Bearer <Key>` 或 `X-API-Key: <Key>`。
+- 命令组与操作对应路径。查询用 GET 与查询参数，例如 `GET group/list?category=all`；写入用 POST 与 JSON 字符串字段，例如 `POST group/add` 的请求体为 `{"category":"all","name":"学习"}`。参数按 `folders-cli <命令> --help` 中的名称去掉前缀 `--`。
+- 响应以 `ok` 判断结果，`data` 返回数据，`error` 解释失败。涉及并发覆盖的操作要求提交上次查询的 `version` 作为 `expected-version`；HTTP 409 表示内容发生变化，重新读取并确认后再操作。切换界面选中分组不会改变这个版本。
+- 来源分类的收藏 ID 与「全部」的引用 ID 不可互换。跨组移动引用后使用回执中的新 ID。
+
+连接、认证和错误处理示例见 [CLI 使用说明](../cli/README.md)。

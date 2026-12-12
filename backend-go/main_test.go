@@ -97,8 +97,8 @@ func TestEnsureReadyMigratesLegacyFlatWorkspaceToCategories(t *testing.T) {
 
 	state := readJSONMap(t, filepath.Join(svc.dataDir, migrationStateFile))
 	applied := state["applied"].([]any)
-	if len(applied) != 5 {
-		t.Fatalf("expected five migration records, got %#v", applied)
+	if len(applied) != 6 {
+		t.Fatalf("expected six migration records, got %#v", applied)
 	}
 	entry := applied[0].(map[string]any)
 	if entry["id"] != "2026-05-12-folders-data-v4-to-v5" || int(entry["fromVersion"].(float64)) != 4 || int(entry["toVersion"].(float64)) != 5 {
@@ -117,13 +117,17 @@ func TestEnsureReadyMigratesLegacyFlatWorkspaceToCategories(t *testing.T) {
 		t.Fatalf("unexpected view category order migration entry: %#v", entry)
 	}
 	entry = applied[4].(map[string]any)
-	if entry["id"] != "2026-05-22-folders-data-v8-to-v9-ui-state" || int(entry["fromVersion"].(float64)) != 8 || int(entry["toVersion"].(float64)) != dataVersion {
+	if entry["id"] != "2026-05-22-folders-data-v8-to-v9-ui-state" || int(entry["fromVersion"].(float64)) != 8 || int(entry["toVersion"].(float64)) != 9 {
 		t.Fatalf("unexpected ui state migration entry: %#v", entry)
+	}
+	entry = applied[5].(map[string]any)
+	if entry["id"] != allViewGroupsMigration().ID || int(entry["fromVersion"].(float64)) != 9 || int(entry["toVersion"].(float64)) != 10 {
+		t.Fatalf("unexpected all view group migration entry: %#v", entry)
 	}
 	if doc.UIState.ActiveCategoryID != "all" || doc.UIState.GroupIDByCategory["folder"] != defaultGroupID || doc.UIState.GroupIDByCategory["all"] != defaultGroupID {
 		t.Fatalf("unexpected migrated ui state: %#v", doc.UIState)
 	}
-	assertRecoveryPackageCount(t, svc, 5)
+	assertRecoveryPackageCount(t, svc, 6)
 	if health := svc.health(); !health.Data.OK {
 		t.Fatalf("expected healthy migrated data: %#v", health)
 	}
@@ -140,15 +144,15 @@ func TestRunMigrationsIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := readJSONMap(t, filepath.Join(svc.dataDir, migrationStateFile))
-	if applied := state["applied"].([]any); len(applied) != 5 {
+	if applied := state["applied"].([]any); len(applied) != 6 {
 		t.Fatalf("migration should apply once, got %#v", applied)
 	}
-	assertRecoveryPackageCount(t, svc, 5)
+	assertRecoveryPackageCount(t, svc, 6)
 }
 
 func TestEnsureReadyRejectsNewerDataVersion(t *testing.T) {
 	svc := newTestService(t)
-	writeRawData(t, svc, `{"schemaVersion":1,"dataVersion":10,"activeCategoryId":"folder","categories":[],"updatedAt":"2026-01-01T00:00:00Z"}`)
+	writeRawData(t, svc, `{"schemaVersion":1,"dataVersion":999,"activeCategoryId":"folder","categories":[],"updatedAt":"2026-01-01T00:00:00Z"}`)
 	if err := svc.ensureReady(); err == nil || !strings.Contains(err.Error(), "newer than supported") {
 		t.Fatalf("expected newer version error, got %v", err)
 	}

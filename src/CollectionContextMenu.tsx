@@ -149,7 +149,7 @@ function DesktopBlankMenuItems(props: {
         <ListItemIcon><Inventory2RoundedIcon fontSize="small" /></ListItemIcon>
         <ListItemText>新建收纳夹</ListItemText>
       </MenuItem>
-      <MenuItem onClick={props.onCreateGroup} disabled={actionDisabled}>
+      <MenuItem onClick={props.onCreateGroup} disabled={props.busy || !props.canEdit}>
         <ListItemIcon><CreateNewFolderRoundedIcon fontSize="small" /></ListItemIcon>
         <ListItemText>新建分组</ListItemText>
       </MenuItem>
@@ -200,11 +200,11 @@ function DesktopEntryMenuItems(props: {
         <ListItemIcon><Inventory2RoundedIcon fontSize="small" /></ListItemIcon>
         <ListItemText>编辑收纳夹</ListItemText>
       </MenuItem> : null}
-      {item ? <ItemGroupTransferControls busy={props.busy} groups={props.groups} isAllView={props.isAllView} item={item} onCopyToGroup={props.onCopyToGroup} onMoveToGroup={props.onMoveToGroup} /> : null}
+      {item ? <ItemGroupTransferControls busy={props.busy} groups={props.groups} item={item} onCopyToGroup={props.onCopyToGroup} onMoveToGroup={props.onMoveToGroup} /> : null}
       {item ? <ItemContainerControl doc={props.doc} item={item} isAllView={props.isAllView} onMoveToContainer={props.onMoveToContainer} /> : null}
       <MenuItem onClick={() => props.onDelete(props.entry)} sx={{ color: 'error.main' }}>
         <ListItemIcon><DeleteOutlineRoundedIcon fontSize="small" color="error" /></ListItemIcon>
-        <ListItemText>{props.isAllView ? '从全部移除' : '删除'}</ListItemText>
+        <ListItemText>{props.isAllView ? '从当前分组移除' : '删除'}</ListItemText>
       </MenuItem>
     </React.Fragment>
   )
@@ -239,7 +239,7 @@ function ContainerItemMenuItems(props: {
         <ListItemText>移出到桌面</ListItemText>
       </MenuItem> : null}
       <ItemContainerControl doc={props.doc} item={props.item} isAllView={props.isAllView} onMoveToContainer={props.onMoveToContainer} />
-      <ItemGroupTransferControls busy={props.busy} groups={props.groups} isAllView={props.isAllView} item={props.item} onCopyToGroup={props.onCopyToGroup} onMoveToGroup={props.onMoveToGroup} />
+      <ItemGroupTransferControls busy={props.busy} groups={props.groups} item={props.item} onCopyToGroup={props.onCopyToGroup} onMoveToGroup={props.onMoveToGroup} />
       <MenuItem onClick={() => props.onDelete(props.item)} sx={{ color: 'error.main' }}>
         <ListItemIcon><DeleteOutlineRoundedIcon fontSize="small" color="error" /></ListItemIcon>
         <ListItemText>删除</ListItemText>
@@ -261,21 +261,19 @@ function ItemEditMenuItem(props: { item: CollectionItem; isAllView: boolean; onE
 function ItemGroupTransferControls(props: {
   busy: boolean
   groups: CollectionGroup[]
-  isAllView: boolean
   item: CollectionItem
   onCopyToGroup(item: CollectionItem, groupId: string): void
   onMoveToGroup(item: CollectionItem, groupId: string): void
 }) {
-  if (props.isAllView) return null
   const targetGroups = props.groups.filter(group => group.id !== props.item.groupId)
   return (
     <Box sx={{ px: 2, py: 1, minWidth: 240, display: 'grid', gap: 1 }}>
       <FormControl variant="filled" fullWidth size="small" disabled={props.busy || !targetGroups.length}>
-        <InputLabel id="context-move-group-label">移动到分类</InputLabel>
+        <InputLabel id="context-move-group-label">移动到分组</InputLabel>
         <Select
           variant="filled"
           labelId="context-move-group-label"
-          label="移动到分类"
+          label="移动到分组"
           value=""
           onChange={event => props.onMoveToGroup(props.item, event.target.value)}
         >
@@ -283,11 +281,11 @@ function ItemGroupTransferControls(props: {
         </Select>
       </FormControl>
       <FormControl variant="filled" fullWidth size="small" disabled={props.busy || !targetGroups.length}>
-        <InputLabel id="context-copy-group-label">复制到分类</InputLabel>
+        <InputLabel id="context-copy-group-label">复制到分组</InputLabel>
         <Select
           variant="filled"
           labelId="context-copy-group-label"
-          label="复制到分类"
+          label="复制到分组"
           value=""
           onChange={event => props.onCopyToGroup(props.item, event.target.value)}
         >

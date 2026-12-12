@@ -73,12 +73,14 @@ test('custom-inject 定向追加分组、条目与聚合视图标记', (t) => {
   assert.deepEqual(urlItem.target, { kind: 'url', url: 'https://example.invalid/custom/page' })
 
   assert.deepEqual(doc.allView.items[0], {
+    groupId: 'default',
     categoryId: 'folder',
     itemId: 'custom-item-1',
     pageOrder: 0,
     layout: { x: 42, y: 42 },
   })
   assert.deepEqual(doc.allView.items[1], {
+    groupId: 'default',
     categoryId: 'url',
     itemId: 'custom-item-2',
     pageOrder: 1,

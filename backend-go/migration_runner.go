@@ -150,6 +150,7 @@ func registeredMigrations() []dataMigration {
 		allViewMigration(),
 		viewCategoryOrderMigration(),
 		uiStateMigration(),
+		allViewGroupsMigration(),
 	}
 }
 
@@ -230,7 +231,7 @@ func uiStateMigration() dataMigration {
 	return dataMigration{
 		ID:          "2026-05-22-folders-data-v8-to-v9-ui-state",
 		FromVersion: 8,
-		ToVersion:   dataVersion,
+		ToVersion:   9,
 		Description: "Persist last selected folders view category and group selections",
 		Recovery: migrationRecoverySpec{
 			AffectedPaths: []string{dataFile, metaFile, migrationStateFile},

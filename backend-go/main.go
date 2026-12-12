@@ -32,21 +32,21 @@ import (
 )
 
 const (
-	dataSchemaVersion     = 1
-	dataVersion           = 10
-	dataFile              = "data.json"
-	metaFile              = "_meta.json"
-	assetsDir             = "assets"
-	iconAssetsDir         = "icons"
-	wallpaperAssetsDir    = "wallpapers"
-	defaultGroupID        = "default"
-	defaultCategoryID     = "folder"
-	maxLayoutCoord        = 2000
-	maxIconAssetBytes     = 12 * 1024 * 1024
-	maxDataURLAssetBytes  = maxIconAssetBytes
-	defaultDesktopIconGap = 0
-	minDesktopIconGap     = 0
-	maxDesktopIconGap     = 64
+	dataSchemaVersion         = 1
+	dataVersion               = 10
+	dataFile                  = "data.json"
+	metaFile                  = "_meta.json"
+	assetsDir                 = "assets"
+	iconAssetsDir             = "icons"
+	wallpaperAssetsDir        = "wallpapers"
+	defaultGroupID            = "default"
+	defaultCategoryID         = "folder"
+	maxLayoutCoord            = 2000
+	maxIconAssetBytes         = 12 * 1024 * 1024
+	maxDataURLAssetBytes      = maxIconAssetBytes
+	defaultDesktopIconGap     = 0
+	minDesktopIconGap         = 0
+	maxDesktopIconGap         = 64
 	minDesktopIconScale       = 0.75
 	maxDesktopIconScale       = 1.35
 	webview2UserDataFolderEnv = "WEBVIEW2_USER_DATA_FOLDER"
@@ -55,6 +55,7 @@ const (
 const defaultDesktopIconScale = minDesktopIconScale
 
 type service struct {
+	metadata metadataQueue
 	external externalService
 	changes  collectionChanges
 	dataDir  string
@@ -73,6 +74,8 @@ type collectionTarget struct {
 }
 
 type collectionItem struct {
+	WebNameSource    string            `json:"webNameSource,omitempty"`
+	WebIconSource    string            `json:"webIconSource,omitempty"`
 	ID               string            `json:"id"`
 	Name             string            `json:"name"`
 	Target           collectionTarget  `json:"target"`
@@ -91,6 +94,7 @@ type collectionItem struct {
 }
 
 type collectionItemInput struct {
+	NameSet         bool              `json:"-"`
 	ID              string            `json:"id"`
 	Name            string            `json:"name"`
 	Target          collectionTarget  `json:"target"`
@@ -117,13 +121,8 @@ func (input *collectionItemInput) UnmarshalJSON(payload []byte) error {
 	if err := json.Unmarshal(payload, &fields); err != nil {
 		return err
 	}
-	raw.IconSet = false
-	for key := range fields {
-		if key == "icon" {
-			raw.IconSet = true
-			break
-		}
-	}
+	_, raw.IconSet = fields["icon"]
+	_, raw.NameSet = fields["name"]
 	*input = collectionItemInput(raw)
 	return nil
 }
@@ -525,6 +524,8 @@ func run() error {
 	})
 	server := &http.Server{Handler: mux}
 
+	stopMetadata := svc.startMetadata()
+	defer stopMetadata()
 	svc.startExternal()
 	defer svc.external.stop()
 	addr := listener.Addr().(*net.TCPAddr)
@@ -614,6 +615,8 @@ func (svc *service) dispatch(ctx context.Context, method string, params json.Raw
 	defer svc.mu.Unlock()
 
 	switch {
+	case strings.HasPrefix(method, "collections.metadata."):
+		return svc.metadataRPC(method, params)
 	case strings.HasPrefix(method, "collections.items."):
 		return svc.dispatchItemMethod(method, params)
 	case strings.HasPrefix(method, "collections.container"):
@@ -1271,104 +1274,8 @@ func orderedCategoryWorkspaces(doc collectionsDoc) []categoryWorkspace {
 	return workspaces
 }
 
-func (svc *service) addItem(categoryID string, payload collectionItem) (categoryWorkspaceView, error) {
-	return svc.updateWorkspace(categoryID, func(workspace *categoryWorkspace) error {
-		item, err := normalizeWorkspaceItem(payload, *workspace, true)
-		if err != nil {
-			return err
-		}
-		doc := workspaceDoc(*workspace)
-		item.PageOrder = nextPageOrder(doc, item.GroupID)
-		workspace.Items = append(workspace.Items, item)
-		return nil
-	})
-}
-
-func (svc *service) addItemInput(categoryID string, payload collectionItemInput) (categoryWorkspaceView, error) {
-	return svc.updateWorkspace(categoryID, func(workspace *categoryWorkspace) error {
-		item, _, err := normalizeWorkspaceItemInput(payload, *workspace, true)
-		if err != nil {
-			return err
-		}
-		doc := workspaceDoc(*workspace)
-		item.PageOrder = nextPageOrder(doc, item.GroupID)
-		workspace.Items = append(workspace.Items, item)
-		return nil
-	})
-}
-
-func (svc *service) updateItem(categoryID string, payload collectionItem) (categoryWorkspaceView, error) {
-	return svc.updateWorkspace(categoryID, func(workspace *categoryWorkspace) error {
-		item, err := normalizeWorkspaceItem(payload, *workspace, false)
-		if err != nil {
-			return err
-		}
-		doc := workspaceDoc(*workspace)
-		for i := range workspace.Items {
-			if workspace.Items[i].ID != item.ID {
-				continue
-			}
-			item.CreatedAtMS = workspace.Items[i].CreatedAtMS
-			item.CreatedAt = workspace.Items[i].CreatedAt
-			if item.GroupID == workspace.Items[i].GroupID {
-				item.PageOrder = workspace.Items[i].PageOrder
-				item.ContainerID = workspace.Items[i].ContainerID
-				if item.Layout == nil {
-					item.Layout = workspace.Items[i].Layout
-				}
-				if item.ContainerLayout == nil {
-					item.ContainerLayout = workspace.Items[i].ContainerLayout
-				}
-			} else {
-				item.PageOrder = nextPageOrder(doc, item.GroupID)
-			}
-			if item.Icon == nil {
-				item.Icon = workspace.Items[i].Icon
-			}
-			workspace.Items[i] = item
-			return nil
-		}
-		return fmt.Errorf("item not found: %s", item.ID)
-	})
-}
-
-func (svc *service) updateItemInput(categoryID string, payload collectionItemInput) (categoryWorkspaceView, error) {
-	return svc.updateWorkspace(categoryID, func(workspace *categoryWorkspace) error {
-		item, iconSet, err := normalizeWorkspaceItemInput(payload, *workspace, false)
-		if err != nil {
-			return err
-		}
-		doc := workspaceDoc(*workspace)
-		for i := range workspace.Items {
-			if workspace.Items[i].ID != item.ID {
-				continue
-			}
-			item.CreatedAtMS = workspace.Items[i].CreatedAtMS
-			item.CreatedAt = workspace.Items[i].CreatedAt
-			if item.GroupID == workspace.Items[i].GroupID {
-				item.PageOrder = workspace.Items[i].PageOrder
-				item.ContainerID = workspace.Items[i].ContainerID
-				if item.Layout == nil {
-					item.Layout = workspace.Items[i].Layout
-				}
-				if item.ContainerLayout == nil {
-					item.ContainerLayout = workspace.Items[i].ContainerLayout
-				}
-			} else {
-				item.PageOrder = nextPageOrder(doc, item.GroupID)
-			}
-			if !iconSet {
-				item.Icon = workspace.Items[i].Icon
-			}
-			workspace.Items[i] = item
-			return nil
-		}
-		return fmt.Errorf("item not found: %s", item.ID)
-	})
-}
-
 func (svc *service) removeItem(categoryID string, id string) (categoryWorkspaceView, error) {
-	return svc.updateViewWorkspace(categoryID, func(workspace *categoryWorkspace) error {
+	view, err := svc.updateViewWorkspace(categoryID, func(workspace *categoryWorkspace) error {
 		id = strings.TrimSpace(id)
 		if id == "" {
 			return errors.New("item id is required")
@@ -1388,6 +1295,10 @@ func (svc *service) removeItem(categoryID string, id string) (categoryWorkspaceV
 		workspace.Items = next
 		return nil
 	})
+	if err == nil && categoryID == "url" {
+		svc.forgetMetadata(id)
+	}
+	return view, err
 }
 
 func (svc *service) openItem(categoryID string, id string) (map[string]any, error) {
@@ -1499,17 +1410,6 @@ func normalizeWorkspaceItem(payload collectionItem, workspace categoryWorkspace,
 		return collectionItem{}, fmt.Errorf("item target kind must match category %s", workspace.ID)
 	}
 	return item, nil
-}
-
-func normalizeWorkspaceItemInput(payload collectionItemInput, workspace categoryWorkspace, allowNewID bool) (collectionItem, bool, error) {
-	item, err := normalizeCollectionItem(payload.collectionItem(), workspace.Groups, allowNewID)
-	if err != nil {
-		return collectionItem{}, false, err
-	}
-	if item.Target.Kind != workspace.ID {
-		return collectionItem{}, false, fmt.Errorf("item target kind must match category %s", workspace.ID)
-	}
-	return item, payload.IconSet, nil
 }
 
 func (svc *service) saveCollectionDesktopLayouts(payload categoryDesktopLayoutSavePayload) (categoryWorkspaceView, error) {
@@ -2003,6 +1903,9 @@ func (svc *service) saveCollectionItemIcon(categoryID string, id string, icon *d
 				continue
 			}
 			workspace.Items[i].Icon = normalizedIcon
+			if categoryID == "url" {
+				workspace.Items[i].WebIconSource = webManual
+			}
 			workspace.Items[i].UpdatedAtMS = now
 			workspace.Items[i].UpdatedAt = nowString
 			return nil
@@ -2710,7 +2613,12 @@ func normalizeCollectionItem(raw collectionItem, groups []collectionGroup, allow
 	if err != nil {
 		return collectionItem{}, err
 	}
-	name := trimMax(raw.Name, 80)
+	name := strings.TrimSpace(raw.Name)
+	// A page title was already bounded by the page reader. Preserve the full title,
+	// including its site suffix, across unrelated layout edits and restarts.
+	if target.Kind != "url" || raw.WebNameSource != webPageTitle {
+		name = trimMax(name, 80)
+	}
 	if name == "" {
 		name = trimMax(defaultItemName(target), 80)
 		if name == "" || name == "." {
@@ -2761,7 +2669,7 @@ func normalizeCollectionItem(raw collectionItem, groups []collectionGroup, allow
 	if err != nil {
 		return collectionItem{}, err
 	}
-	return collectionItem{ID: id, Name: name, Target: target, GroupID: groupID, PageOrder: pageOrder, ContainerID: strings.TrimSpace(raw.ContainerID), CreatedAt: createdAtText, UpdatedAt: updatedAtText, CreatedAtMS: createdAt, UpdatedAtMS: updatedAt, Layout: itemLayout, ContainerLayout: containerLayout, Icon: icon}, nil
+	return collectionItem{WebNameSource: raw.WebNameSource, WebIconSource: raw.WebIconSource, ID: id, Name: name, Target: target, GroupID: groupID, PageOrder: pageOrder, ContainerID: strings.TrimSpace(raw.ContainerID), CreatedAt: createdAtText, UpdatedAt: updatedAtText, CreatedAtMS: createdAt, UpdatedAtMS: updatedAt, Layout: itemLayout, ContainerLayout: containerLayout, Icon: icon}, nil
 }
 
 func normalizeCollectionTarget(raw collectionTarget) (collectionTarget, error) {

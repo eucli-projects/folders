@@ -1,3 +1,4 @@
+import type { MetadataIntent } from './web-metadata/model'
 import * as React from 'react'
 import AddRoundedIcon from '@mui/icons-material/AddRounded'
 import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded'
@@ -28,6 +29,7 @@ const COLLECTION_CONTEXT_MENU_SLOT_PROPS = {
 }
 
 type CollectionContextMenuProps = {
+  onMetadata(intent: NonNullable<MetadataIntent>): void
   busy: boolean
   canCreateContainer: boolean
   canEdit: boolean
@@ -51,6 +53,7 @@ type CollectionContextMenuProps = {
 
 export function CollectionContextMenu(props: CollectionContextMenuProps): React.ReactNode {
   const menu = props.menu
+  const webItem = menu?.kind === 'entry' ? menu.entry.item : menu?.kind === 'container-item' ? menu.item : null
   const isAllView = props.doc.id === ALL_VIEW_CATEGORY_ID
   const anchorPosition = menu ? { left: menu.x, top: menu.y } : undefined
   const label = menu?.kind === 'desktop'
@@ -125,6 +128,8 @@ export function CollectionContextMenu(props: CollectionContextMenuProps): React.
           onRemoveFromContainer={item => runAndClose(() => props.onRemoveFromContainer(item))}
         />
       ) : null}
+      {webItem?.target.kind === 'url' && <WebRefreshActions item={webItem} busy={props.busy}
+        onMetadata={intent => runAndClose(() => props.onMetadata(intent))} />}
     </Menu>
   )
 }
@@ -332,4 +337,13 @@ function desktopEntryFromItem(item: CollectionItem): DesktopGridEntry {
     icon: item.icon,
     item,
   }
+}
+
+function WebRefreshActions({ item, busy, onMetadata }: Pick<CollectionContextMenuProps, 'busy' | 'onMetadata'> & { item: CollectionItem }) {
+  const id = item.sourceItemId ?? item.id
+  return <>
+    <MenuItem disabled={busy} onClick={() => onMetadata({ id })}>重新获取网页信息</MenuItem>
+    <MenuItem disabled={busy} onClick={() => onMetadata({ id, fields: { title: true, icon: false } })}>仅更新网页名称</MenuItem>
+    <MenuItem disabled={busy} onClick={() => onMetadata({ id, fields: { title: false, icon: true } })}>仅更新网页图标</MenuItem>
+  </>
 }

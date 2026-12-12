@@ -48,7 +48,7 @@ export function webIconCandidateLabel(candidate: WebIconCandidate): string {
 export function iconAppearanceCandidateFromWebIcon(candidate: unknown): IconAppearanceCandidate {
   if (!isWebIconCandidate(candidate)) throw new Error('网页图标候选数据无效')
   const icon = candidate.assetId ? { kind: 'image' as const, assetId: candidate.assetId } : undefined
-  return { id: webIconCandidateId(candidate), label: webIconCandidateLabel(candidate), icon, dataUrl: candidate.dataUrl }
+  return { id: webIconCandidateId(candidate), label: candidate.label || webIconCandidateLabel(candidate), automatic: candidate.automatic, icon, dataUrl: candidate.dataUrl }
 }
 
 function isWebIconCandidate(value: unknown): value is WebIconCandidate {

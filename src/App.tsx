@@ -1,3 +1,5 @@
+import { MetadataPanel } from './web-metadata/MetadataPanel'
+import type { MetadataIntent } from './web-metadata/model'
 import { ExternalAccessSettings } from './ExternalAccessSettings'
 import { useCollectionChanges } from './useCollectionChanges'
 import * as React from 'react'
@@ -58,7 +60,7 @@ import { CollectionContextMenu } from './CollectionContextMenu'
 import { DesktopDragHint } from './DesktopDragHint'
 import { DesktopWallpaper } from './DesktopWallpaper'
 import { DesktopWallpaperSettings } from './DesktopWallpaperSettings'
-import { iconAppearanceCandidateFromWebIcon, importedIconCandidateId, systemIconCandidateIdForTarget, upsertIconCandidate, upsertIconCandidates } from './iconAppearanceModel'
+import { sameDesktopIcon, iconAppearanceCandidateFromWebIcon, importedIconCandidateId, systemIconCandidateIdForTarget, upsertIconCandidate, upsertIconCandidates } from './iconAppearanceModel'
 import { ScrollArea } from './shared/scroll-area'
 import { SortHandleButton, SortModeButton } from './sortable/SortControls'
 import { SortableItem, SortableRoot, SortableSection, moveSortableId } from './sortable/SortableDnd'
@@ -108,7 +110,7 @@ import type {
   WebIconDiscoveryProgress,
 } from './types'
 
-type CollectionItemFormPayload = Omit<CollectionItem, 'icon'> & { icon: DesktopIcon | null }
+type CollectionItemFormPayload = Omit<CollectionItem, 'name' | 'icon'> & { name?: string; icon?: DesktopIcon | null }
 type CategoryWallpaperEntry = DesktopWallpaperDeck['categories'][number]
 type AllViewSelectionState = Record<string, boolean>
 type ToastState = { key: number; message: string; severity: 'success' | 'info' | 'warning' | 'error' } | null
@@ -195,12 +197,14 @@ export function App() {
   const [groupIdByCategory, setGroupIdByCategory] = React.useState<GroupSelectionByCategory>({})
   const [editing, setEditing] = React.useState<CollectionItem | null>(null)
   const [form, setForm] = React.useState<CollectionItemFormState>(EMPTY_ITEM_FORM)
+  const pasteQueue = React.useRef({ tail: Promise.resolve(), count: 0 })
   const webIconDiscovery = useWebIconDiscoverySession()
   const webIconAutoSelectRef = React.useRef(false)
   const [settingsOpen, setSettingsOpen] = React.useState(false)
   const [groupEditorOpen, setGroupEditorOpen] = React.useState(false)
   const [groupForm, setGroupForm] = React.useState<GroupFormState>(EMPTY_GROUP_FORM)
   const [containerEditorOpen, setContainerEditorOpen] = React.useState(false)
+  const [metadataIntent, setMetadataIntent] = React.useState<MetadataIntent>(null)
   const [allViewSelectorOpen, setAllViewSelectorOpen] = React.useState(false)
   const [allViewCandidates, setAllViewCandidates] = React.useState<AllViewItemCandidate[]>([])
   const [allViewSelection, setAllViewSelection] = React.useState<AllViewSelectionState>({})
@@ -323,12 +327,11 @@ export function App() {
     setGroupIdByCategory(next.uiState.groupIdByCategory)
     setContextMenu(null)
     setContainerView(view => next.containers.find(c => c.id === view?.id) ?? null)
-    setAllViewSelectorOpen(false)
   }, [])
   const syncError = useCollectionChanges(client, activeCategoryId, phase !== 'ready' || busy || !!desktopDrag || !!containerExtractDrag, refreshExternal)
 
   useCollectionShortcutNavigation({
-    enabled: phase === 'ready' && !busy && !allViewSelectorOpen && !groupEditorOpen && !confirm && !settingsOpen && !editing && !containerEditorOpen,
+    enabled: phase === 'ready' && !busy && !metadataIntent && !allViewSelectorOpen && !groupEditorOpen && !confirm && !settingsOpen && !editing && !containerEditorOpen,
     groupNavigationEnabled: doc.groups.length > 1,
     workspace: doc,
     activeCategoryId,
@@ -443,17 +446,20 @@ export function App() {
   }, [client, editing])
   React.useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
-      if (event.defaultPrevented || phase !== 'ready' || busy || !client) return
-      if (editing || settingsOpen || groupEditorOpen || containerEditorOpen || allViewSelectorOpen || confirm || containerView || containerDropView || desktopDrag || containerExtractDrag) return
+      if (event.defaultPrevented || phase !== 'ready' || (busy && !pasteQueue.current.count) || !client) return
+      if (metadataIntent || editing || settingsOpen || groupEditorOpen || containerEditorOpen || allViewSelectorOpen || confirm || containerView || containerDropView || desktopDrag || containerExtractDrag) return
       if (isInteractiveTarget(event.target)) return
       const text = event.clipboardData?.getData('text/plain') || ''
       if (!text.trim()) return
       event.preventDefault()
-      void createItemFromClipboardText(text)
+      // Serialize local changes, not network requests. Rapid consecutive pastes must all land.
+      const queue = pasteQueue.current
+      queue.count++
+      queue.tail = queue.tail.then(() => createItemFromClipboardText(text)).finally(() => { queue.count-- })
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [activeCategoryId, allViewSelectorOpen, busy, cancelWebIconDiscovery, client, confirm, containerDropView, containerEditorOpen, containerExtractDrag, containerView, desktopDrag, doc, editing, groupEditorOpen, groupId, groupIdByCategory, phase, requestParamsForCategory, saveUIState, settingsOpen, showToast, uiStateFromSelection, updateWallpaperDeckCategory])
+  }, [metadataIntent, activeCategoryId, allViewSelectorOpen, busy, cancelWebIconDiscovery, client, confirm, containerDropView, containerEditorOpen, containerExtractDrag, containerView, desktopDrag, doc, editing, groupEditorOpen, groupId, groupIdByCategory, phase, requestParamsForCategory, saveUIState, settingsOpen, showToast, uiStateFromSelection, updateWallpaperDeckCategory])
   React.useEffect(() => {
     const close = () => setContextMenu(null)
     window.addEventListener('resize', close)
@@ -523,8 +529,8 @@ export function App() {
     const targetValue = form.target.trim()
     const targetError = activeCategory.validateTarget(targetValue)
     if (targetError) { showToast(targetError, 'error'); return }
-    const name = (form.name.trim() || deriveNameFromTarget(targetValue)).trim()
-    if (!name) { showToast('名称不能为空', 'error'); return }
+    const name = activeCategory.id === 'url' ? form.name.trim() : (form.name.trim() || deriveNameFromTarget(targetValue)).trim()
+    if (!name && (activeCategory.id !== 'url' || editing.id)) { showToast('名称不能为空', 'error'); return }
     cancelWebIconDiscovery()
     setBusy(true)
     try {
@@ -549,12 +555,12 @@ export function App() {
       const nowText = new Date(now).toISOString()
       const draftIcon = await resolveFormDraftIcon()
       const payload: CollectionItemFormPayload = {
-        id: editing.id || createID(), name, target: activeCategory.buildTarget(targetValue), groupId: targetGroupId, pageOrder: editing.pageOrder,
+        id: editing.id || createID(), name: editing.id && name === editing.name ? undefined : name, target: activeCategory.buildTarget(targetValue), groupId: targetGroupId, pageOrder: editing.pageOrder,
         containerId: editing.containerId,
         createdAt: editing.createdAt || nowText, updatedAt: nowText,
         createdAtMs: editing.createdAtMs || now, updatedAtMs: now,
         layout: editing.layout,
-        icon: draftIcon,
+        icon: editing.id && sameDesktopIcon(editing.icon, draftIcon) ? undefined : draftIcon,
       }
       const nextDoc = await client.request<CategoryWorkspaceView>(editing.id ? 'collections.items.update' : 'collections.items.add', requestParams({ item: payload }))
       setDoc(nextDoc); setEditing(null)
@@ -576,6 +582,11 @@ export function App() {
         ? resolvedClipboardTargetFromPathInspection(await invoke<ClipboardPathInspection>('inspect_path_target', { path: parsed.target }))
         : parsed
       const created = await createResolvedClipboardItem(resolved)
+      if (resolved.categoryId === 'url') {
+        if (created.warnings.length) showToast(created.warnings.join('；'), 'warning')
+        else showToast(`已收藏 ${resolved.name}，正在获取网页信息`, 'success')
+        return
+      }
       const iconResult = await autoApplyClipboardItemIcon(created.categoryId, created.itemId, resolved)
       if (iconResult.doc) setDoc(iconResult.doc)
       const warnings = [...created.warnings, ...(iconResult.warning ? [iconResult.warning] : [])]
@@ -606,7 +617,7 @@ export function App() {
     const itemId = createID()
     const item: CollectionItemFormPayload = {
       id: itemId,
-      name: target.name.trim() || deriveNameFromTarget(target.target),
+      name: target.categoryId === 'url' ? '' : target.name.trim() || deriveNameFromTarget(target.target),
       target: category.buildTarget(target.target),
       groupId: targetGroupId,
       pageOrder: 0,
@@ -651,13 +662,6 @@ export function App() {
 
   async function firstClipboardIcon(target: ResolvedClipboardTextTarget): Promise<DesktopIcon> {
     if (!client) throw new Error('后台未连接，无法保存图标')
-    if (target.categoryId === 'url') {
-      const result = await client.request<WebIconDiscoveryResult>('collections.web-icons.discover', { url: target.target })
-      const candidate = result.candidates[0]
-      if (!candidate?.assetId) throw new Error('未发现可用网页图标')
-      return { kind: 'image', assetId: candidate.assetId }
-    }
-
     const dataUrl = await invoke<string>('system_icon_data_url', { path: target.target })
     const asset = await client.request<DesktopAsset>('collections.assets.import', { kind: 'icon', dataUrl })
     return { kind: 'image', assetId: asset.id }
@@ -1249,7 +1253,7 @@ export function App() {
     const targetError = activeCategory.validateTarget(target)
     if (targetError) { showToast(targetError, 'error'); return }
     const session = webIconDiscovery.start()
-    webIconAutoSelectRef.current = true
+    webIconAutoSelectRef.current = !form.icon.draftIcon && !form.icon.draftDataUrl
     try {
       const result = await client.request<WebIconDiscoveryResult>('collections.web-icons.discover', { url: target }, {
         signal: session.abortController.signal,
@@ -1259,7 +1263,7 @@ export function App() {
           const iconCandidate = iconAppearanceCandidateFromWebIcon(payload)
           setForm(current => {
             const candidates = upsertIconCandidate(current.icon.candidates, iconCandidate)
-            const shouldSelectCandidate = webIconAutoSelectRef.current
+            const shouldSelectCandidate = webIconAutoSelectRef.current && iconCandidate.automatic
             if (shouldSelectCandidate) webIconAutoSelectRef.current = false
             return {
               ...current,
@@ -1280,7 +1284,7 @@ export function App() {
       const iconCandidates = result.candidates.map(iconAppearanceCandidateFromWebIcon)
       setForm(current => {
         const candidates = upsertIconCandidates(current.icon.candidates, iconCandidates)
-        const selectedCandidate = iconCandidates.find(candidate => candidate.id === current.icon.draftCandidateId) || (webIconAutoSelectRef.current ? iconCandidates[0] : null)
+        const selectedCandidate = iconCandidates.find(candidate => candidate.id === current.icon.draftCandidateId) || (webIconAutoSelectRef.current ? iconCandidates.find(candidate => candidate.automatic) : null)
         if (selectedCandidate && webIconAutoSelectRef.current) webIconAutoSelectRef.current = false
         if (!selectedCandidate) return { ...current, icon: { ...current.icon, candidates } }
         return { ...current, icon: { ...current.icon, draftIcon: selectedCandidate.icon || null, draftCandidateId: selectedCandidate.id, draftDataUrl: selectedCandidate.dataUrl, candidates } }
@@ -1462,6 +1466,7 @@ export function App() {
         onAdd={openAdd}
         onAddContainer={openAddContainer}
         onOpenAllViewSelector={() => void openAllViewSelector()}
+        onMetadata={() => setMetadataIntent({})}
         onGroupChange={selectGroup}
         onOpenGroupEditor={() => openGroupEditor(selectedGroup)}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -1477,6 +1482,7 @@ export function App() {
         onRestart={() => void connect({ restartBackend: true })}
       />
 
+      {client && phase === 'ready' && <MetadataPanel client={client} intent={metadataIntent} onIntent={setMetadataIntent} />}
       {syncError && <Alert severity="error">{syncError}</Alert>}
       <FolderGridCanvas
         category={activeViewCategory}
@@ -1514,6 +1520,7 @@ export function App() {
       </Snackbar>
 
       <CollectionContextMenu
+        onMetadata={setMetadataIntent}
         busy={busy}
         canCreateContainer={!isAllView && Boolean(selectedGroup)}
         canEdit={phase === 'ready'}
@@ -1694,6 +1701,7 @@ function TopBar(props: {
   onGroupChange(groupId: string): void
   onOpenGroupEditor(): void
   onOpenAllViewSelector(): void
+  onMetadata(): void
   onOpenSettings(): void
   onSearchChange(search: string): void
 }) {
@@ -1771,6 +1779,7 @@ function TopBar(props: {
         >
           {groupActionLabel}
         </Button>
+        {props.activeCategoryId === 'url' && <Button variant="text" onClick={props.onMetadata} disabled={!canEdit || props.busy}>补全网页信息</Button>}
         <Button variant="text" startIcon={<SettingsRoundedIcon />} onClick={props.onOpenSettings}>设置</Button>
         <WindowControlsDock standalone={props.launchInfo.standalone} />
       </Stack>
@@ -1962,7 +1971,7 @@ function ItemDialog(props: {
             label="名称"
             value={props.form.name}
             onChange={event => props.onChange({ ...props.form, name: event.target.value })}
-            placeholder="例如：项目目录"
+            placeholder={props.category.id === 'url' ? '留空自动获取网页标题' : '例如：项目目录'}
             fullWidth
           />
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>

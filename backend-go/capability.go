@@ -153,6 +153,7 @@ func addCollection(ctx context.Context, svc *service, req capabilityInvokeReques
 	if err != nil {
 		return addCollectionResult{}, err
 	}
+	svc.changes.publish()
 	return addCollectionResult{OK: true, Text: addCollectionSuccessText(categoryID, item.GroupID, view.Groups), CategoryID: categoryID, GroupID: item.GroupID}, nil
 }
 

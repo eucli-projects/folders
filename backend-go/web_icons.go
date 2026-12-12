@@ -43,6 +43,7 @@ type webIconDiscoveryResult struct {
 }
 
 type webIconCandidate struct {
+	Automatic bool   `json:"automatic"`
 	ID        string `json:"id"`
 	Label     string `json:"label"`
 	Source    string `json:"source"`
@@ -77,49 +78,20 @@ func discoverWebIcons(rawURL string) (webIconDiscoveryResult, error) {
 }
 
 func discoverWebIconsWithProgress(ctx context.Context, rawURL string, onCandidate webIconCandidateHandler) (webIconDiscoveryResult, error) {
-	target, err := normalizeCollectionTarget(collectionTarget{Kind: "url", URL: rawURL})
-	if err != nil {
-		return webIconDiscoveryResult{}, err
-	}
-	client := webIconHTTPClient()
-	htmlPayload, pageURL, err := fetchWebResource(ctx, client, target.URL, maxWebIconHTMLBytes, "text/html,application/xhtml+xml;q=0.9,*/*;q=0.6")
-	if err != nil {
+	client := webIconHTTPClient(rawURL)
+	defer client.CloseIdleConnections()
+	page, err := loadWebPage(ctx, client, rawURL)
+	if err != nil && page.url == nil {
 		return webIconDiscoveryResult{}, fmt.Errorf("fetch web page failed: %w", err)
 	}
-
-	refs, warnings, err := discoverWebIconRefs(ctx, client, pageURL, string(htmlPayload))
+	result, err := page.icons(ctx, client, false, onCandidate)
 	if err != nil {
 		return webIconDiscoveryResult{}, err
 	}
-	refs = append(refs, conventionalWebIconRefs(pageURL, len(refs))...)
-	refs = normalizeWebIconRefs(refs)
-	candidates, fetchWarnings, err := fetchWebIconCandidates(ctx, client, refs, onCandidate)
-	if err != nil {
-		return webIconDiscoveryResult{}, err
+	if len(result.Candidates) == 0 {
+		return result, errors.New("未发现可用网页图标")
 	}
-	warnings = append(warnings, fetchWarnings...)
-	if len(candidates) == 0 {
-		if len(warnings) > 0 {
-			return webIconDiscoveryResult{}, fmt.Errorf("no usable web icons found: %s", strings.Join(limitStrings(warnings, 4), "; "))
-		}
-		return webIconDiscoveryResult{}, errors.New("no usable web icons found")
-	}
-	return webIconDiscoveryResult{URL: pageURL.String(), Candidates: candidates, Warnings: limitStrings(warnings, 8)}, nil
-}
-
-func webIconHTTPClient() *http.Client {
-	return &http.Client{
-		Timeout: webIconRequestTimeout,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 5 {
-				return errors.New("too many redirects")
-			}
-			if req.URL == nil || (req.URL.Scheme != "http" && req.URL.Scheme != "https") {
-				return errors.New("redirect target must be http or https")
-			}
-			return nil
-		},
-	}
+	return result, nil
 }
 
 func fetchWebResource(ctx context.Context, client *http.Client, rawURL string, maxBytes int64, accept string) ([]byte, *url.URL, error) {
@@ -162,57 +134,6 @@ func readLimited(reader io.Reader, maxBytes int64) ([]byte, error) {
 	return payload, nil
 }
 
-func discoverWebIconRefs(ctx context.Context, client *http.Client, pageURL *url.URL, html string) ([]webIconRef, []string, error) {
-	refs := []webIconRef{}
-	warnings := []string{}
-	baseURL := *pageURL
-	baseSeen := false
-	order := 0
-	tags := scanHTMLTags(html)
-	for _, tag := range tags {
-		if err := ctx.Err(); err != nil {
-			return nil, warnings, err
-		}
-		switch tag.Name {
-		case "base":
-			if baseSeen {
-				continue
-			}
-			if href := strings.TrimSpace(tag.Attrs["href"]); href != "" {
-				if resolved, ok := resolveWebIconURL(&baseURL, href); ok && !strings.HasPrefix(resolved, "data:") {
-					if nextBase, err := url.Parse(resolved); err == nil && nextBase != nil {
-						baseURL = *nextBase
-						baseSeen = true
-					}
-				}
-			}
-		case "link":
-			linkRefs, manifestURL := webIconRefsFromLinkTag(&baseURL, tag, order)
-			refs = append(refs, linkRefs...)
-			order += len(linkRefs)
-			if manifestURL != "" {
-				manifestRefs, manifestWarnings := discoverWebManifestIconRefs(ctx, client, manifestURL, order)
-				refs = append(refs, manifestRefs...)
-				warnings = append(warnings, manifestWarnings...)
-				order += len(manifestRefs)
-			}
-		case "meta":
-			metaRefs := webIconRefsFromMetaTag(&baseURL, tag, order)
-			refs = append(refs, metaRefs...)
-			order += len(metaRefs)
-		case "img", "source":
-			imageRefs := webIconRefsFromImageTag(&baseURL, tag, order)
-			refs = append(refs, imageRefs...)
-			order += len(imageRefs)
-		}
-	}
-	inlineSVGRefs := webIconRefsFromInlineSVG(html, order)
-	refs = append(refs, inlineSVGRefs...)
-	order += len(inlineSVGRefs)
-	refs = append(refs, commonLogoPathRefs(pageURL, order)...)
-	return refs, warnings, nil
-}
-
 func webIconRefsFromLinkTag(baseURL *url.URL, tag htmlTag, order int) ([]webIconRef, string) {
 	rel := strings.ToLower(strings.TrimSpace(tag.Attrs["rel"]))
 	href := strings.TrimSpace(tag.Attrs["href"])
@@ -245,11 +166,11 @@ func webIconRefsFromMetaTag(baseURL *url.URL, tag htmlTag, order int) []webIconR
 		return nil
 	}
 	if strings.HasPrefix(name, "msapplication-") && (strings.Contains(name, "image") || strings.Contains(name, "logo") || strings.Contains(name, "tileimage")) {
-		return []webIconRef{{URL: resolved, Label: "Windows 磁贴图标", Source: "meta", Priority: 42, Order: order}}
+		return []webIconRef{{URL: resolved, Label: "Windows 磁贴图标", Source: "meta", Priority: priorityExtra, Order: order}}
 	}
 	switch name {
 	case "avatar", "author:image", "profile:image", "profile:avatar", "twitter:creator:image", "twitter:site:image":
-		return []webIconRef{{URL: resolved, Label: "作者头像", Source: "avatar", Priority: 13, Order: order}}
+		return []webIconRef{{URL: resolved, Label: "作者头像", Source: "avatar", Priority: priorityAvatar, Order: order}}
 	default:
 		return nil
 	}
@@ -260,14 +181,14 @@ func webIconRefsFromImageTag(baseURL *url.URL, tag htmlTag, order int) []webIcon
 	label := ""
 	source := ""
 	priority := 0
-	if hasLogoSemantic(semantic) {
+	if hasLogoSemantic(semantic) && !hasAvatarSemantic(semantic) {
 		label = "网站 Logo"
 		source = "brand-logo"
-		priority = 12
+		priority = priorityLogo
 	} else if hasAvatarSemantic(semantic) {
 		label = "作者头像"
 		source = "avatar"
-		priority = 13
+		priority = priorityAvatar
 	} else {
 		return nil
 	}
@@ -294,41 +215,6 @@ func imageTagSizes(tag htmlTag) string {
 	return width + "x" + height
 }
 
-func webIconRefsFromInlineSVG(html string, order int) []webIconRef {
-	refs := []webIconRef{}
-	searchFrom := 0
-	for searchFrom < len(html) {
-		startOffset := strings.Index(strings.ToLower(html[searchFrom:]), "<svg")
-		if startOffset < 0 {
-			break
-		}
-		start := searchFrom + startOffset
-		startEnd := htmlTagEnd(html, start+1)
-		if startEnd < 0 {
-			break
-		}
-		name, attrs := parseHTMLTagContent(html[start+1 : startEnd])
-		if name != "svg" {
-			searchFrom = startEnd + 1
-			continue
-		}
-		closeOffset := strings.Index(strings.ToLower(html[startEnd+1:]), "</svg>")
-		if closeOffset < 0 {
-			searchFrom = startEnd + 1
-			continue
-		}
-		end := startEnd + 1 + closeOffset + len("</svg>")
-		markup := html[start:end]
-		searchFrom = end
-		if len(markup) > maxInlineSVGIconBytes || !hasLogoSemantic(htmlTagSemanticText(htmlTag{Name: "svg", Attrs: attrs})) {
-			continue
-		}
-		dataURL := "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(markup))
-		refs = append(refs, webIconRef{URL: dataURL, Label: "内联 SVG Logo", Source: "inline-svg", MediaType: "image/svg+xml", Priority: 11, Order: order + len(refs)})
-	}
-	return refs
-}
-
 func commonLogoPathRefs(pageURL *url.URL, order int) []webIconRef {
 	paths := []string{
 		"/logo.svg",
@@ -346,7 +232,7 @@ func commonLogoPathRefs(pageURL *url.URL, order int) []webIconRef {
 		base.Path = path
 		base.RawQuery = ""
 		base.Fragment = ""
-		refs = append(refs, webIconRef{URL: base.String(), Label: "站点 Logo", Source: "site-logo", Priority: 64 + index, Order: order + index})
+		refs = append(refs, webIconRef{URL: base.String(), Label: "站点 Logo", Source: "site-logo", Priority: priorityGuess, Order: order + index})
 	}
 	return refs
 }
@@ -354,13 +240,13 @@ func commonLogoPathRefs(pageURL *url.URL, order int) []webIconRef {
 func classifyLinkIconRel(tokens map[string]bool) (label string, source string, priority int, ok bool) {
 	switch {
 	case hasRelToken(tokens, "apple-touch-icon") || hasRelToken(tokens, "apple-touch-icon-precomposed"):
-		return "Apple Touch 图标", "html", 14, true
+		return "Apple Touch 图标", "html", priorityApple, true
 	case hasRelToken(tokens, "mask-icon"):
-		return "Mask SVG 图标", "html", 24, true
+		return "Mask SVG 图标", "html", priorityExtra, true
 	case hasRelToken(tokens, "fluid-icon"):
-		return "Fluid 图标", "html", 34, true
+		return "Fluid 图标", "html", priorityExtra, true
 	case hasRelToken(tokens, "icon"):
-		return "Favicon", "html", 30, true
+		return "Favicon", "html", priorityFavicon, true
 	default:
 		return "", "", 0, false
 	}
@@ -481,25 +367,9 @@ func discoverWebManifestIconRefs(ctx context.Context, client *http.Client, manif
 		if !ok {
 			continue
 		}
-		refs = append(refs, webIconRef{URL: resolved, Label: "Manifest 图标", Source: "manifest", MediaType: strings.TrimSpace(icon.Type), Sizes: strings.TrimSpace(icon.Sizes), Priority: manifestIconPriority(icon.Sizes), Order: order + index})
+		refs = append(refs, webIconRef{URL: resolved, Label: "Manifest 图标", Source: "manifest", MediaType: strings.TrimSpace(icon.Type), Sizes: strings.TrimSpace(icon.Sizes), Priority: priorityManifest, Order: order + index})
 	}
 	return refs, nil
-}
-
-func manifestIconPriority(sizes string) int {
-	maxSize := maxDeclaredIconSize(sizes)
-	switch {
-	case maxSize >= 512:
-		return 8
-	case maxSize >= 192:
-		return 10
-	case maxSize >= 128:
-		return 18
-	case maxSize >= 64:
-		return 26
-	default:
-		return 36
-	}
 }
 
 func conventionalWebIconRefs(pageURL *url.URL, order int) []webIconRef {
@@ -508,10 +378,10 @@ func conventionalWebIconRefs(pageURL *url.URL, order int) []webIconRef {
 		label    string
 		priority int
 	}{
-		{path: "/favicon.ico", label: "约定 Favicon", priority: 70},
-		{path: "/favicon.png", label: "约定 PNG 图标", priority: 72},
-		{path: "/apple-touch-icon.png", label: "约定 Apple 图标", priority: 74},
-		{path: "/apple-touch-icon-precomposed.png", label: "约定 Apple 图标", priority: 76},
+		{path: "/favicon.ico", label: "约定 Favicon", priority: priorityRoot},
+		{path: "/favicon.png", label: "约定 PNG 图标", priority: priorityRootPNG},
+		{path: "/apple-touch-icon.png", label: "约定 Apple 图标", priority: priorityApple},
+		{path: "/apple-touch-icon-precomposed.png", label: "约定 Apple 图标", priority: priorityApple},
 	}
 	refs := make([]webIconRef, 0, len(paths))
 	for index, item := range paths {
@@ -547,6 +417,9 @@ func normalizeWebIconRefs(refs []webIconRef) []webIconRef {
 		if next[i].Priority != next[j].Priority {
 			return next[i].Priority < next[j].Priority
 		}
+		if a, b := webIconQuality(next[i]), webIconQuality(next[j]); a != b {
+			return a > b
+		}
 		return next[i].Order < next[j].Order
 	})
 	if len(next) > maxWebIconFetchRefs {
@@ -565,37 +438,6 @@ func normalizedWebIconRefKey(rawURL string) string {
 	}
 	parsed.Fragment = ""
 	return parsed.String()
-}
-
-func fetchWebIconCandidates(ctx context.Context, client *http.Client, refs []webIconRef, onCandidate webIconCandidateHandler) ([]webIconCandidate, []string, error) {
-	candidates := []webIconCandidate{}
-	warnings := []string{}
-	seenPayloads := map[string]bool{}
-	for _, ref := range refs {
-		if err := ctx.Err(); err != nil {
-			return nil, warnings, err
-		}
-		if len(candidates) >= maxWebIconCandidates {
-			break
-		}
-		candidate, payloadHash, err := fetchWebIconCandidate(ctx, client, ref)
-		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("%s: %v", ref.URL, err))
-			continue
-		}
-		if seenPayloads[payloadHash] {
-			continue
-		}
-		seenPayloads[payloadHash] = true
-		if onCandidate != nil {
-			candidate, err = onCandidate(candidate)
-			if err != nil {
-				return nil, warnings, err
-			}
-		}
-		candidates = append(candidates, candidate)
-	}
-	return candidates, warnings, nil
 }
 
 func fetchWebIconCandidate(ctx context.Context, client *http.Client, ref webIconRef) (webIconCandidate, string, error) {
@@ -618,6 +460,7 @@ func fetchWebIconCandidate(ctx context.Context, client *http.Client, ref webIcon
 	idHash := sha1.Sum([]byte(finalURL + ":" + hex.EncodeToString(payloadHash[:])))
 	dataURL := "data:" + mediaType + ";base64," + base64.StdEncoding.EncodeToString(payload)
 	return webIconCandidate{
+		Automatic: ref.Priority <= priorityLogo,
 		ID:        "web-icon:" + hex.EncodeToString(idHash[:])[:16],
 		Label:     webIconCandidateLabel(ref, width, height),
 		Source:    ref.Source,
@@ -630,16 +473,41 @@ func fetchWebIconCandidate(ctx context.Context, client *http.Client, ref webIcon
 	}, hex.EncodeToString(payloadHash[:]), nil
 }
 
+// Websites also use percent-encoded SVG favicons. Keep the local import format
+// unchanged; fetchWebIconCandidate validates the decoded image before it is used.
+func inlineWebIcon(raw string) ([]byte, string, string, error) {
+	const label = "inline:data-url"
+	header, payload, ok := strings.Cut(raw, ",")
+	if !ok {
+		return nil, "", label, errors.New("invalid icon data URL")
+	}
+	if strings.HasSuffix(strings.ToLower(header), ";base64") {
+		source, err := dataURLAssetImportSource(raw)
+		if err != nil {
+			return nil, "", label, err
+		}
+		return source.Bytes, webIconMediaTypeFromExt(source.Ext), label, nil
+	}
+	kind, _, _ := strings.Cut(header, ";")
+	if !strings.EqualFold(kind, "data:image/svg+xml") {
+		return nil, "", label, errors.New("expected inline SVG image")
+	}
+	decoded, err := url.PathUnescape(payload)
+	if err != nil {
+		return nil, "", label, err
+	}
+	if len(decoded) > maxInlineSVGIconBytes {
+		return nil, "", label, errors.New("inline SVG image too large")
+	}
+	return []byte(decoded), "image/svg+xml", label, nil
+}
+
 func fetchWebIconPayload(ctx context.Context, client *http.Client, rawURL string) ([]byte, string, string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", "", err
 	}
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(rawURL)), "data:image/") {
-		source, err := dataURLAssetImportSource(rawURL)
-		if err != nil {
-			return nil, "", "inline:data-url", err
-		}
-		return source.Bytes, webIconMediaTypeFromExt(source.Ext), "inline:data-url", nil
+		return inlineWebIcon(rawURL)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -666,6 +534,9 @@ func fetchWebIconPayload(ctx context.Context, client *http.Client, rawURL string
 }
 
 func resolveWebIconImageType(ref webIconRef, contentType string, finalURL string, payload []byte) (string, string, error) {
+	if ext, mediaType := sniffWebIconImageType(payload); ext != "" {
+		return ext, mediaType, nil
+	}
 	if ext, mediaType := webIconMediaTypeExt(ref.MediaType); ext != "" {
 		return ext, mediaType, nil
 	}
@@ -674,9 +545,6 @@ func resolveWebIconImageType(ref webIconRef, contentType string, finalURL string
 	}
 	if ext := strings.ToLower(filepath.Ext(pathFromURL(finalURL))); isSupportedImageExt(ext) {
 		return normalizeImageExt(ext), webIconMediaTypeFromExt(ext), nil
-	}
-	if ext, mediaType := sniffWebIconImageType(payload); ext != "" {
-		return ext, mediaType, nil
 	}
 	return "", "", errors.New("web icon content type is not supported")
 }
@@ -896,7 +764,7 @@ func resolveWebIconURL(baseURL *url.URL, value string) (string, bool) {
 		return "", false
 	}
 	resolved := baseURL.ResolveReference(parsed)
-	if resolved == nil || (resolved.Scheme != "http" && resolved.Scheme != "https") || resolved.Host == "" {
+	if resolved == nil || resolved.User != nil || (resolved.Scheme != "http" && resolved.Scheme != "https") || resolved.Host == "" {
 		return "", false
 	}
 	return resolved.String(), true
@@ -934,140 +802,6 @@ func maxDeclaredIconSize(sizes string) int {
 		}
 	}
 	return maxSize
-}
-
-func scanHTMLTags(html string) []htmlTag {
-	tags := []htmlTag{}
-	for index := 0; index < len(html); index++ {
-		if html[index] != '<' {
-			continue
-		}
-		if strings.HasPrefix(html[index:], "<!--") {
-			if end := strings.Index(html[index+4:], "-->"); end >= 0 {
-				index += 4 + end + 2
-			}
-			continue
-		}
-		end := htmlTagEnd(html, index+1)
-		if end < 0 {
-			break
-		}
-		content := strings.TrimSpace(html[index+1 : end])
-		index = end
-		if content == "" || strings.HasPrefix(content, "/") || strings.HasPrefix(content, "!") || strings.HasPrefix(content, "?") {
-			continue
-		}
-		name, attrs := parseHTMLTagContent(content)
-		if name == "" {
-			continue
-		}
-		tags = append(tags, htmlTag{Name: name, Attrs: attrs})
-	}
-	return tags
-}
-
-func htmlTagEnd(html string, start int) int {
-	quote := byte(0)
-	for index := start; index < len(html); index++ {
-		ch := html[index]
-		if quote != 0 {
-			if ch == quote {
-				quote = 0
-			}
-			continue
-		}
-		if ch == '\'' || ch == '"' {
-			quote = ch
-			continue
-		}
-		if ch == '>' {
-			return index
-		}
-	}
-	return -1
-}
-
-func parseHTMLTagContent(content string) (string, map[string]string) {
-	content = strings.TrimSuffix(strings.TrimSpace(content), "/")
-	nameEnd := 0
-	for nameEnd < len(content) && !isHTMLSpace(content[nameEnd]) {
-		nameEnd++
-	}
-	name := strings.ToLower(strings.TrimSpace(content[:nameEnd]))
-	attrs := parseHTMLAttrs(content[nameEnd:])
-	return name, attrs
-}
-
-func parseHTMLAttrs(input string) map[string]string {
-	attrs := map[string]string{}
-	index := 0
-	for index < len(input) {
-		index = skipHTMLSpaces(input, index)
-		if index >= len(input) {
-			break
-		}
-		nameStart := index
-		for index < len(input) && !isHTMLSpace(input[index]) && input[index] != '=' {
-			index++
-		}
-		name := strings.ToLower(strings.TrimSpace(input[nameStart:index]))
-		index = skipHTMLSpaces(input, index)
-		value := ""
-		if index < len(input) && input[index] == '=' {
-			index++
-			index = skipHTMLSpaces(input, index)
-			value, index = parseHTMLAttrValue(input, index)
-		}
-		if name != "" {
-			attrs[name] = htmlUnescape(strings.TrimSpace(value))
-		}
-	}
-	return attrs
-}
-
-func skipHTMLSpaces(input string, index int) int {
-	for index < len(input) && isHTMLSpace(input[index]) {
-		index++
-	}
-	return index
-}
-
-func parseHTMLAttrValue(input string, index int) (string, int) {
-	if index >= len(input) {
-		return "", index
-	}
-	if input[index] == '\'' || input[index] == '"' {
-		quote := input[index]
-		index++
-		valueStart := index
-		for index < len(input) && input[index] != quote {
-			index++
-		}
-		value := input[valueStart:index]
-		if index < len(input) {
-			index++
-		}
-		return value, index
-	}
-	valueStart := index
-	for index < len(input) && !isHTMLSpace(input[index]) {
-		index++
-	}
-	return input[valueStart:index], index
-}
-
-func isHTMLSpace(ch byte) bool {
-	switch ch {
-	case ' ', '\n', '\r', '\t', '\f':
-		return true
-	default:
-		return false
-	}
-}
-
-func htmlUnescape(value string) string {
-	replacer := strings.NewReplacer("&amp;", "&", "&#38;", "&", "&quot;", "\"", "&#34;", "\"", "&#39;", "'", "&apos;", "'", "&lt;", "<", "&gt;", ">")
-	return replacer.Replace(value)
 }
 
 func limitStrings(values []string, max int) []string {

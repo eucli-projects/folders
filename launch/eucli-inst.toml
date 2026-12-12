@@ -2,7 +2,7 @@ version = 1
 app = "folders"
 
 [resources]
-ports = ["web"]
+ports = ["web", "external"]
 dirs = ["data", "temp", "logs", "evidence"]
 
 [env]

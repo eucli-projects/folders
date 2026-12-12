@@ -10,6 +10,7 @@
 // 驱动真实页面完成核心交互与持久化回环，全程工作目录为 EUCLI_INST_EVIDENCE_DIR。
 // 所有等待都是带上限超时的条件轮询，绝不盲目 sleep；finally 必关闭无头浏览器。
 
+import { verifyExternalGroups } from './external-groups.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -397,6 +398,19 @@ function createPlaywrightDriver(playwrightCli, session, evidenceDir) {
 
   return {
     run,
+    step(scenario, args) {
+      const code = `async page => {
+        page.setDefaultTimeout(12000)
+        await (${scenario.toString()})(page, ${JSON.stringify(args)})
+        return true
+      }`
+      const result = run(['run-code', code], { allowFailure: true })
+      const failure = result.stdout.split('### Error')[1]?.split('### ')[0]
+      if (result.status !== 0 || failure || !/### Result\s+true/.test(result.stdout)) {
+        const detail = (failure || result.stderr || '场景未返回成功标记').replaceAll(args.fixture ?? 'unused', '[fixture]')
+        throw new ToolError(`${scenario.name} 失败：${truncate(detail)}`)
+      }
+    },
     evaluate(expression, label) {
       return readEvalResult(run(['eval', expression]), label)
     },
@@ -596,7 +610,18 @@ async function runInner() {
     report.steps.push('persistence-verified')
     log('刷新后分组依然存在并可选中')
 
-    mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '重载后异常收集器')))
+    verifyExternalGroups({
+      driver, repo: REPO_ROOT, steps: report.steps,
+      tempDir: requireDirectoryEnv('EUCLI_INST_TEMP_DIR'),
+      port: requireEnv('EUCLI_INST_PORT_EXTERNAL'),
+      reload() {
+        mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '外部控制异常收集器')))
+        driver.run(['reload'])
+        driver.evaluate(INSTALL_ERROR_LISTENERS, '全部分组重载后异常监听器')
+      },
+    })
+    mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '全部分组异常收集器')))
+    log('设置、真实 CLI、实时刷新、全部分组及重载恢复通过')
     report.screenshotBytes = driver.screenshot(SCREENSHOT_FILE)
 
     if (report.consoleErrors.length || report.pageErrors.length || report.rejections.length) {

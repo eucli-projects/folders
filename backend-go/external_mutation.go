@@ -84,29 +84,7 @@ func (svc *service) externalMutation(doc collectionsDoc, path string, a control.
 	case "container/remove":
 		view, err = svc.removeCollectionContainer(category, id)
 	case "container/rename", "container/put", "container/extract":
-		container, ok := findContainer(ws.Containers, id)
-		if !ok {
-			return mutationResult{}, fmt.Errorf("收纳夹不存在: %s", id)
-		}
-		if path == "container/rename" {
-			container.Name = a["name"]
-			container.UpdatedAtMS = 0
-			container.UpdatedAt = ""
-			view, err = svc.updateCollectionContainer(category, container)
-			break
-		}
-		item, e := workspaceItemByID(ws, a["item"])
-		if e != nil {
-			return mutationResult{}, e
-		}
-		dest := id
-		if path == "container/extract" {
-			if item.ContainerID != id {
-				return mutationResult{}, fmt.Errorf("收藏 %s 不在收纳夹 %s", item.ID, id)
-			}
-			dest = ""
-		}
-		view, err = svc.saveCollectionItemContainer(category, []string{item.ID}, dest)
+		view, err = svc.changeContainer(ws, path, a)
 	default:
 		return mutationResult{}, fmt.Errorf("未定义的写操作: %s", path)
 	}
@@ -135,4 +113,30 @@ func (svc *service) externalMutation(doc collectionsDoc, path string, a control.
 		}
 	}
 	return mutationResult{ID: id, Data: map[string]string{"status": "saved"}}, nil
+}
+
+func (svc *service) changeContainer(ws categoryWorkspace, path string, a control.Args) (categoryWorkspaceView, error) {
+	id := a["id"]
+	container, ok := findContainer(ws.Containers, id)
+	if !ok {
+		return categoryWorkspaceView{}, fmt.Errorf("收纳夹不存在: %s", id)
+	}
+	if path == "container/rename" {
+		container.Name = a["name"]
+		container.UpdatedAtMS = 0
+		container.UpdatedAt = ""
+		return svc.updateCollectionContainer(ws.ID, container)
+	}
+	item, e := workspaceItemByID(ws, a["item"])
+	if e != nil {
+		return categoryWorkspaceView{}, e
+	}
+	dest := id
+	if path == "container/extract" {
+		if item.ContainerID != id {
+			return categoryWorkspaceView{}, fmt.Errorf("收藏 %s 不在收纳夹 %s", item.ID, id)
+		}
+		dest = ""
+	}
+	return svc.saveCollectionItemContainer(ws.ID, []string{item.ID}, dest)
 }

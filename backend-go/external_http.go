@@ -62,17 +62,17 @@ func readControlArgs(w http.ResponseWriter, r *http.Request) (control.Args, erro
 			}
 			args[k] = vs[0]
 		}
-	} else {
-		if r.URL.RawQuery != "" {
-			return nil, errors.New("写操作请仅使用 JSON 请求体")
-		}
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
-		if err != nil {
-			return nil, fmt.Errorf("读取 JSON: %w", err)
-		}
-		if err := json.Unmarshal(body, &args); err != nil || args == nil {
-			return nil, errors.New("需要字符串字段组成的 JSON 对象")
-		}
+		return args, nil
+	}
+	if r.URL.RawQuery != "" {
+		return nil, errors.New("写操作请仅使用 JSON 请求体")
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		return nil, fmt.Errorf("读取 JSON: %w", err)
+	}
+	if err := json.Unmarshal(body, &args); err != nil || args == nil {
+		return nil, errors.New("需要字符串字段组成的 JSON 对象")
 	}
 	return args, nil
 }
@@ -119,28 +119,29 @@ func (svc *service) performExternal(r *http.Request, op control.Operation, a con
 		if err != nil {
 			return fail(400, err)
 		}
-	} else {
-		if op.Mode == control.Change && a["expected-version"] != reply.Version {
-			return fail(409, errors.New("收藏数据已变更，请重新查询后核对版本"))
-		}
-		result, err := svc.externalMutation(doc, op.Path, a)
-		if err != nil {
-			return fail(400, err)
-		}
-		svc.changes.publish()
-		if result.ID != "" {
-			reply.ID = result.ID
-		}
-		reply.Data = result.Data
-		next, err := svc.readCollections()
-		if err != nil {
-			return fail(500, fmt.Errorf("操作已写入，复核失败: %w", err))
-		}
-		reply.Version, err = collectionVersion(next)
-		if err != nil {
-			return fail(500, err)
-		}
+		reply.OK = true
+		return reply, http.StatusOK
+	}
+	if op.Mode == control.Change && a["expected-version"] != reply.Version {
+		return fail(409, errors.New("收藏数据已变更，请重新查询后核对版本"))
+	}
+	result, err := svc.externalMutation(doc, op.Path, a)
+	if err != nil {
+		return fail(400, err)
+	}
+	svc.changes.publish()
+	if result.ID != "" {
+		reply.ID = result.ID
+	}
+	reply.Data = result.Data
+	next, err := svc.readCollections()
+	if err != nil {
+		return fail(500, fmt.Errorf("操作已写入，复核失败: %w", err))
+	}
+	reply.Version, err = collectionVersion(next)
+	if err != nil {
+		return fail(500, err)
 	}
 	reply.OK = true
-	return reply, 200
+	return reply, http.StatusOK
 }

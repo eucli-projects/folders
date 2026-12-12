@@ -27,7 +27,10 @@ func TestExternalChangeReachesDesktop(t *testing.T) {
 		handleConnection(conn, svc)
 	}))
 	defer server.Close()
-	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	ws, handshake, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if handshake != nil && handshake.Body != nil {
+		defer handshake.Body.Close()
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

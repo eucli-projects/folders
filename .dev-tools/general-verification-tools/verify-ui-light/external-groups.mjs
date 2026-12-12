@@ -90,7 +90,7 @@ function leaseCLI(repo, tempDir, port, fixture) {
   }
 }
 
-export function verifyExternalGroups({ driver, repo, tempDir, port, steps, reload }) {
+export function verifyExternalGroups({ driver, repo, tempDir, port, website, steps, reload }) {
   const fixture = randomUUID()
   const group = '混合收藏-联调'
   const name = '联调网址-01'
@@ -101,7 +101,7 @@ export function verifyExternalGroups({ driver, repo, tempDir, port, steps, reloa
   const groups = cli(['group', 'list', '--category', 'all']).data
   const created = groups.find(g => g.name === group)
   if (!created) throw new Error('CLI 未读到界面创建的全部分组')
-  const item = cli(['item', 'add', '--category', 'url', '--group', 'default', '--name', name, '--url', 'https://example.com/check'])
+  const item = cli(['item', 'add', '--category', 'url', '--group', 'default', '--name', name, '--url', website + '/cli'])
   cli(['all-view', 'add', '--source', 'url', '--id', item.id, '--group', created.id])
   driver.step(verifyLiveIconAndSelection, { group, name })
   const refs = cli(['all-view', 'list']).data.filter(x => x.sourceItemId === item.id)

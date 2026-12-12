@@ -1,0 +1,22 @@
+// Deterministic, loopback-only web fixture. Its lifetime and port belong to the test lease.
+import http from 'node:http'
+import process from 'node:process'
+
+const port = Number(process.argv[2])
+if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error('需要租约分配的网页测试端口')
+const titles = new Map([['/one', '网页甲 &amp; 收藏'], ['/two', '网页乙'], ['/partial', '图标待补'], ['/form', '表单原名'], ['/cli', 'CLI 页面']])
+const icons = new Map([['/tab.svg', '#237e55'], ['/avatar.svg', '#d66b27'], ['/app.svg', '#436991']])
+let partialVisits = 0
+http.createServer((req, res) => {
+  const route = new URL(req.url, 'http://127.0.0.1').pathname
+  if (route === '/ready') return res.end('ready')
+  if (icons.has(route)) {
+    res.setHeader('Content-Type', 'image/svg+xml')
+    return res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="12" fill="${icons.get(route)}"/></svg>`)
+  }
+  if (!titles.has(route)) { res.writeHead(404); return res.end() }
+  const noIcon = route === '/partial' && ++partialVisits === 1
+  const links = noIcon ? '' : '<link rel="apple-touch-icon" href="/app.svg"><link rel="icon" href="/tab.svg">'
+  res.setHeader('Content-Type', 'text/html; charset=utf-8')
+  res.end(`<!doctype html><html><head><title>${titles.get(route)}</title>${links}</head><body><img class="avatar" src="/avatar.svg"></body></html>`)
+}).listen(port, '127.0.0.1')

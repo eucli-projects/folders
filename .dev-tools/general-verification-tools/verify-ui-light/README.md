@@ -37,13 +37,14 @@ node .dev-tools/general-verification-tools/verify-ui-light/run.mjs
 6. 在设置中启用外部控制，验证空 Key 禁止保存、生成后隐藏，使用租约专用测试值及独立端口保存；生成值不写入报告。
 7. 在「全部」创建并切换分组，调用本次构建的真实 CLI 读取新组、添加网址和引用；不刷新页面直接检查图标，切换另一组后独立选图并由 CLI 核对两个引用。
 8. 重载核对分组记忆和图标，在设置关闭外部访问，验证 CLI 报告服务不可用。
-9. `console error`、页面未捕获异常与未处理 Promise 拒绝均为 0，保存截图与报告。
+9. 用租约内独立网页样本验证连续粘贴、中文标题与标签图标、头像不可自动应用、批量补图、手选头像和单独更新名称/图标。测试不联网、不修改系统剪贴板。
+10. `console error`、页面未捕获异常与未处理 Promise 拒绝均为 0，保存截图与报告。
 
 所有等待都是带上限超时与失败诊断的条件轮询，不使用盲目 `sleep`。
 
 ## 隔离与回收
 
-- 动态 `web` 和 `external` 端口与 `data` / `temp` / `logs` / `evidence` 目录全部由 `eucli-inst` 租约提供；
+- 动态 `web`、`external` 和 `website` 端口与 `data` / `temp` / `logs` / `evidence` 目录全部由 `eucli-inst` 租约提供；
 - `[protect] git_clean = true` 要求运行前后 Git 工作区保持不变；
 - 无头浏览器、Vite 与后台进程树由 `eucli-inst` 托管回收，外层再以 `ls --json` 复核；
 - 截图与报告留在独立证据区，便于失败回溯。

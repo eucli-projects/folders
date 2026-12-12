@@ -2,7 +2,7 @@ version = 1
 app = "folders"
 
 [resources]
-ports = ["web", "external"]
+ports = ["web", "external", "website"]
 dirs = ["data", "temp", "logs", "evidence"]
 
 [env]
@@ -15,6 +15,11 @@ FOLDERS_HARNESS_BACKEND_EXE = "{{var.backend_exe}}"
 name = "dev-web"
 cmd = ["node", "scripts/dev-web-harness.mjs"]
 ready = { http = "http://127.0.0.1:{{port.web}}/__folders_dev_endpoint", timeout_ms = 60000 }
+
+[[process]]
+name = "test-website"
+cmd = ["node", ".dev-tools/general-verification-tools/verify-ui-light/website.mjs", "{{port.website}}"]
+ready = { http = "http://127.0.0.1:{{port.website}}/ready", timeout_ms = 10000 }
 
 [protect]
 paths = ["data"]

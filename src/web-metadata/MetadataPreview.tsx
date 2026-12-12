@@ -1,5 +1,7 @@
+import { useToast } from '../feedback/Toast'
+import { errorMessage } from '../utils'
 import * as React from 'react'
-import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress, Stack, Typography } from '@mui/material'
+import { Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Typography } from '@mui/material'
 import type { DirectClient } from '../types'
 import { initialChoices, type Fields, type MetadataIntent, type Plan } from './model'
 
@@ -8,42 +10,52 @@ type Props = { client: DirectClient; intent: NonNullable<MetadataIntent>; close(
 // Read a single snapshot per preview. The server checks it again before enqueueing.
 export function MetadataPreview(props: Props) {
   const { client, intent, close } = props
+  const toast = useToast()
   const store = React.useMemo(() => {
-    let result: { rows?: Plan[]; error?: string } = {}
+    let result: Plan[] | null = null
     return {
       snapshot: () => result,
       subscribe(notify: () => void) {
-        let active = true
+        let live = true
+        toast.put('metadata-preview', { kind: 'progress', message: '正在读取可补全的网址…' })
         void client.request<Plan[]>('collections.metadata.preview', { id: intent.id }).then(rows => {
-          if (active) { result = { rows }; notify() }
-        }).catch(e => { if (active) { result = { error: String(e) }; notify() } })
-        return () => { active = false }
+          if (!live) return
+          toast.clear('metadata-preview')
+          if (!rows.length) {
+            toast.show('当前没有需要补全的网址')
+            close()
+            return
+          }
+          result = rows
+          notify()
+        }).catch(e => {
+          if (!live) return
+          toast.show(errorMessage(e, '读取网址失败'), 'error')
+          close()
+        })
+        return () => { live = false; toast.clear('metadata-preview') }
       },
     }
-  }, [client, intent])
-  const { rows, error } = React.useSyncExternalStore(store.subscribe, store.snapshot)
+  }, [client, intent, toast, close])
+  const rows = React.useSyncExternalStore(store.subscribe, store.snapshot)
+  if (!rows) return null
   return <Dialog open onClose={close} fullWidth maxWidth="sm">
     <DialogTitle>{intent.id ? '重新获取网页信息' : '批量补全网页信息'}</DialogTitle>
-    {rows?.length ? <Choices {...props} rows={rows} /> : <>
-      <DialogContent>
-        {error ? <Alert severity="error">{error}</Alert> : rows ? '当前没有需要补全的网址。正在处理的收藏不会重复提交。' : <LinearProgress />}
-      </DialogContent>
-      <DialogActions><Button onClick={close}>关闭</Button></DialogActions>
-    </>}
+    <Choices {...props} rows={rows} />
   </Dialog>
 }
 
 function Choices({ client, intent, close, rows }: Props & { rows: Plan[] }) {
   const [choices, setChoices] = React.useState(() => initialChoices(rows, intent.fields))
   const [submitting, setSubmitting] = React.useState(false)
-  const [error, setError] = React.useState('')
+  const toast = useToast()
   const selection = choices.filter(c => c.fields.title || c.fields.icon)
   const submit = async () => {
     setSubmitting(true)
     try {
       await client.request('collections.metadata.start', { id: intent.id, selection })
       close()
-    } catch (e) { setError(String(e)); setSubmitting(false) }
+    } catch (e) { toast.show(errorMessage(e, '提交网页信息任务失败'), 'error'); setSubmitting(false) }
   }
   function toggle(id: string, field: keyof Fields, checked: boolean) {
     setChoices(items => items.map(c => c.id === id ? { ...c, fields: { ...c.fields, [field]: checked } } : c))
@@ -56,7 +68,6 @@ function Choices({ client, intent, close, rows }: Props & { rows: Plan[] }) {
             : '范围：网址分类的全部分组。仅列出缺失项和默认名称。旧名称来源不明时，需你主动勾选才会替换。'}
           确认后会访问这些网页，不使用浏览器登录状态。
         </Typography>
-        {error && <Alert severity="error">{error}</Alert>}
         <Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 56px 56px', alignItems: 'center', gap: 0.5 }}>
           <Typography variant="caption">当前名称 · 分组 / 网址</Typography>
           <Typography variant="caption" align="center">名称</Typography>

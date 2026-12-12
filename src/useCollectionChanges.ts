@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { useToast } from './feedback/Toast'
 import type { CategoryWorkspaceView, CollectionViewCategoryId, DirectClient } from './types'
 import { errorMessage } from './utils'
 
@@ -6,6 +7,7 @@ import { errorMessage } from './utils'
 // by a newer event, an in-progress local edit, navigation or a client restart.
 export function useCollectionChanges(client: DirectClient | null, categoryId: CollectionViewCategoryId,
   paused: boolean, onRefresh: (doc: CategoryWorkspaceView) => void) {
+  const center = useToast()
   const cursor = React.useMemo(() => ({ client, revision: 0 }), [client])
   const store = React.useMemo(() => {
     let error = ''
@@ -25,11 +27,16 @@ export function useCollectionChanges(client: DirectClient | null, categoryId: Co
             if (active && revision === source.collectionsRevision()) {
               cursor.revision = revision
               error = ''
+              center.clear('collection-sync')
               onRefresh(next)
               notify()
             }
           } catch (e) {
-            if (active) { error = errorMessage(e, '同步收藏变更失败'); notify() }
+            if (active) {
+              error = errorMessage(e, '同步收藏变更失败')
+              center.put('collection-sync', { kind: 'error', message: error, actions: [{ label: '重试', run: refresh }] })
+              notify()
+            }
           } finally {
             fetching = false
             if (active && revision !== source.collectionsRevision()) void refresh()
@@ -37,9 +44,9 @@ export function useCollectionChanges(client: DirectClient | null, categoryId: Co
         }
         const unsubscribe = source.onCollectionsChanged(refresh)
         void refresh()
-        return () => { active = false; unsubscribe() }
+        return () => { active = false; unsubscribe(); center.clear('collection-sync') }
       },
     }
-  }, [cursor, categoryId, paused, onRefresh])
+  }, [cursor, categoryId, paused, onRefresh, center])
   return React.useSyncExternalStore(store.subscribe, store.snapshot)
 }

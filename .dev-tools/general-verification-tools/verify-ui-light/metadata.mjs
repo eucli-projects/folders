@@ -24,7 +24,8 @@ export async function pasteURLs(page, { base }) {
   await dialog.getByRole('button', { name: '确认获取', exact: true }).click()
   await dialog.waitFor({ state: 'hidden' })
   await tile('图标待补').locator('img').waitFor()
-  await page.getByRole('button', { name: '收起结果', exact: true }).click()
+  await page.locator('[data-toast="metadata"][data-kind="success"]').waitFor()
+  await page.locator('[data-toast="metadata"]').waitFor({ state: 'detached', timeout: 5000 })
 }
 
 export async function customAndRefresh(page, { base }) {

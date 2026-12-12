@@ -1,3 +1,5 @@
+import { AppFeedback } from './feedback/ConnectionToast'
+import { useToast } from './feedback/Toast'
 import { MetadataPanel } from './web-metadata/MetadataPanel'
 import type { MetadataIntent } from './web-metadata/model'
 import { ExternalAccessSettings } from './ExternalAccessSettings'
@@ -18,15 +20,12 @@ import RestartAltRoundedIcon from '@mui/icons-material/RestartAltRounded'
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded'
 import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded'
 import SplitscreenRoundedIcon from '@mui/icons-material/SplitscreenRounded'
-import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded'
 import WindowRoundedIcon from '@mui/icons-material/WindowRounded'
 import {
-  Alert,
   Box,
   Button,
   ButtonBase,
   Chip,
-  CircularProgress,
   Dialog,
   Checkbox,
   DialogContent,
@@ -39,7 +38,6 @@ import {
   Paper,
   Select,
   Slider,
-  Snackbar,
   Stack,
   TextField,
   Tooltip,
@@ -113,7 +111,6 @@ import type {
 type CollectionItemFormPayload = Omit<CollectionItem, 'name' | 'icon'> & { name?: string; icon?: DesktopIcon | null }
 type CategoryWallpaperEntry = DesktopWallpaperDeck['categories'][number]
 type AllViewSelectionState = Record<string, boolean>
-type ToastState = { key: number; message: string; severity: 'success' | 'info' | 'warning' | 'error' } | null
 import { FolderGridCanvas, type DesktopGridApi, type DesktopGridDragEvent, type DesktopGridExternalItemDrag, type DesktopGridLayoutPatch } from './folder-grid/FolderGridCanvas'
 import {
   DESKTOP_ICON_GAP_MAX,
@@ -191,7 +188,8 @@ export function App() {
   const [phase, setPhase] = React.useState<Phase>('starting')
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
-  const [toast, setToast] = React.useState<ToastState>(null)
+  const toast = useToast()
+  const showToast = toast.show
   const [search, setSearch] = React.useState('')
   const [groupId, setGroupId] = React.useState(resolveGroupSelection(DEFAULT_WORKSPACE_VIEW, DEFAULT_GROUP_ID))
   const [groupIdByCategory, setGroupIdByCategory] = React.useState<GroupSelectionByCategory>({})
@@ -230,14 +228,11 @@ export function App() {
   const isAllView = activeCategoryId === ALL_VIEW_CATEGORY_ID
   const requestParams = React.useCallback((params?: Record<string, unknown>) => ({ categoryId: activeCategoryId, ...(params || {}) }), [activeCategoryId])
   const requestParamsForCategory = React.useCallback((categoryId: CollectionCategoryId, params?: Record<string, unknown>) => ({ categoryId, ...(params || {}) }), [])
-  const showToast = React.useCallback((message: string, severity: NonNullable<ToastState>['severity'] = 'info') => {
-    setToast({ key: Date.now(), message, severity })
-  }, [])
-
   const cancelWebIconDiscovery = React.useCallback(() => {
     webIconAutoSelectRef.current = false
     webIconDiscovery.cancel()
-  }, [webIconDiscovery])
+    toast.clear('icon-discovery')
+  }, [toast, webIconDiscovery])
 
   const refreshWallpaperDeck = React.useCallback(async (nextClient = client) => {
     if (!nextClient) return
@@ -328,7 +323,7 @@ export function App() {
     setContextMenu(null)
     setContainerView(view => next.containers.find(c => c.id === view?.id) ?? null)
   }, [])
-  const syncError = useCollectionChanges(client, activeCategoryId, phase !== 'ready' || busy || !!desktopDrag || !!containerExtractDrag, refreshExternal)
+  useCollectionChanges(client, activeCategoryId, phase !== 'ready' || busy || !!desktopDrag || !!containerExtractDrag, refreshExternal)
 
   useCollectionShortcutNavigation({
     enabled: phase === 'ready' && !busy && !metadataIntent && !allViewSelectorOpen && !groupEditorOpen && !confirm && !settingsOpen && !editing && !containerEditorOpen,
@@ -360,11 +355,14 @@ export function App() {
     if (!isTauriRuntime()) return null
     const next = await invoke<DataDirStatus>('data_dir_status').catch(() => null)
     setStatus(next)
+    if (next?.error) toast.put('data-dir', { kind: 'error', message: next.error })
+    else toast.clear('data-dir')
     return next
-  }, [])
+  }, [toast])
 
   const connect = React.useCallback(async (options?: { restartBackend?: boolean }) => {
     cancelWebIconDiscovery()
+    toast.clear('data-dir')
     setBusy(true); setError(null); setPhase('starting'); client?.close(); setClient(null); setWallpaperDeck(null)
     try {
       if (options?.restartBackend && isTauriRuntime()) await invoke('restart_backend')
@@ -383,7 +381,7 @@ export function App() {
     } catch (e) {
       setPhase('failed'); setError(errorMessage(e, '启动收藏集后台失败')); await refreshStatus()
     } finally { setBusy(false) }
-  }, [client, refreshStatus, refreshWallpaperDeck])
+  }, [client, refreshStatus, refreshWallpaperDeck, toast])
 
   React.useEffect(() => {
     if (!readyRef.current) {
@@ -584,7 +582,6 @@ export function App() {
       const created = await createResolvedClipboardItem(resolved)
       if (resolved.categoryId === 'url') {
         if (created.warnings.length) showToast(created.warnings.join('；'), 'warning')
-        else showToast(`已收藏 ${resolved.name}，正在获取网页信息`, 'success')
         return
       }
       const iconResult = await autoApplyClipboardItemIcon(created.categoryId, created.itemId, resolved)
@@ -1253,6 +1250,7 @@ export function App() {
     const targetError = activeCategory.validateTarget(target)
     if (targetError) { showToast(targetError, 'error'); return }
     const session = webIconDiscovery.start()
+    toast.put('icon-discovery', { kind: 'progress', message: '正在获取网页图标…' })
     webIconAutoSelectRef.current = !form.icon.draftIcon && !form.icon.draftDataUrl
     try {
       const result = await client.request<WebIconDiscoveryResult>('collections.web-icons.discover', { url: target }, {
@@ -1277,6 +1275,7 @@ export function App() {
             }
           })
           webIconDiscovery.reportCandidate(session)
+          toast.put('icon-discovery', { kind: 'progress', message: `正在获取网页图标 · 已找到 ${session.found} 个` })
         },
       })
       if (!webIconDiscovery.isCurrent(session)) return
@@ -1289,8 +1288,11 @@ export function App() {
         if (!selectedCandidate) return { ...current, icon: { ...current.icon, candidates } }
         return { ...current, icon: { ...current.icon, draftIcon: selectedCandidate.icon || null, draftCandidateId: selectedCandidate.id, draftDataUrl: selectedCandidate.dataUrl, candidates } }
       })
+      toast.put('icon-discovery', { kind: 'success', message: `已获取 ${result.candidates.length} 个网页图标` })
     } catch (e) {
-      if (webIconDiscovery.isCurrent(session)) showToast(errorMessage(e, '获取网页图标失败'), 'error')
+      if (webIconDiscovery.isCurrent(session)) toast.put('icon-discovery', {
+        kind: 'error', message: errorMessage(e, '获取网页图标失败'), actions: [{ label: '重试', run: fetchFormWebIcons }],
+      })
     }
     finally {
       if (webIconDiscovery.finish(session)) webIconAutoSelectRef.current = false
@@ -1440,6 +1442,7 @@ export function App() {
   return (
     <Box
       component="main"
+      data-phase={phase}
       onClick={closeContextMenu}
       sx={{
         position: 'relative',
@@ -1473,17 +1476,16 @@ export function App() {
         onSearchChange={setSearch}
       />
 
-      <StatusNotice
-        busy={busy}
+      <AppFeedback
+        paused={!!desktopDrag || !!containerExtractDrag}
         error={error}
         phase={phase}
-        status={status}
+        onDismiss={() => setError(null)}
         onPickDataDir={pickDataDir}
         onRestart={() => void connect({ restartBackend: true })}
       />
 
       {client && phase === 'ready' && <MetadataPanel client={client} intent={metadataIntent} onIntent={setMetadataIntent} />}
-      {syncError && <Alert severity="error">{syncError}</Alert>}
       <FolderGridCanvas
         category={activeViewCategory}
         workspace={doc}
@@ -1508,16 +1510,6 @@ export function App() {
       />
 
       <DesktopDragHint containerExtractDrag={containerExtractDrag} drag={desktopDrag} />
-
-      <Snackbar
-        key={toast?.key}
-        open={Boolean(toast)}
-        autoHideDuration={3600}
-        onClose={(_, reason) => { if (reason !== 'clickaway') setToast(null) }}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
-      >
-        {toast ? <Alert severity={toast.severity} variant="filled" onClose={() => setToast(null)} sx={{ borderRadius: 3, boxShadow: '0 18px 42px rgba(15, 23, 42, 0.22)' }}>{toast.message}</Alert> : undefined}
-      </Snackbar>
 
       <CollectionContextMenu
         onMetadata={setMetadataIntent}
@@ -1706,7 +1698,7 @@ function TopBar(props: {
   onSearchChange(search: string): void
 }) {
   const statusColor = props.phase === 'failed' ? 'error' : 'warning'
-  const statusText = props.phase === 'data-error' ? '数据异常' : props.phase === 'failed' ? '需处理' : '启动中'
+  const statusText = props.phase === 'data-error' ? '数据异常' : '需处理'
   const canEdit = props.phase === 'ready'
   const isAllView = props.activeCategoryId === ALL_VIEW_CATEGORY_ID
   const groupActionLabel = props.selectedGroup ? '编辑分组' : '新分组'
@@ -1754,7 +1746,7 @@ function TopBar(props: {
             return <ToggleButton key={category.id} value={category.id} aria-label={category.label}><CategoryIcon fontSize="small" sx={{ mr: 0.6 }} />{category.label}</ToggleButton>
           })}
         </ToggleButtonGroup>
-        {props.phase !== 'ready' ? <Chip color={statusColor} size="small" label={statusText} icon={props.phase === 'starting' ? <CircularProgress size={12} color="inherit" /> : undefined} /> : null}
+        {props.phase === 'failed' || props.phase === 'data-error' ? <Chip color={statusColor} size="small" label={statusText} onClick={props.onOpenSettings} /> : null}
       </Stack>
 
       <TextField
@@ -1891,46 +1883,6 @@ function WindowControls() {
       <Tooltip title="最大化或还原"><IconButton aria-label="最大化或还原" onClick={() => appWindow?.toggleMaximize()}><WindowRoundedIcon fontSize="small" /></IconButton></Tooltip>
       <Tooltip title="隐藏到托盘"><IconButton aria-label="隐藏到托盘" onClick={() => { if (isTauriRuntime()) void invoke('hide_to_tray') }}><CloseRoundedIcon fontSize="small" /></IconButton></Tooltip>
     </Stack>
-  )
-}
-
-function StatusNotice(props: { busy: boolean; error: string | null; phase: Phase; status: DataDirStatus | null; onPickDataDir(): void; onRestart(): void }) {
-  if (props.phase === 'starting') {
-    return <Alert severity="info" icon={<CircularProgress size={18} />} sx={{ mx: { xs: 1.5, sm: 2 }, mb: 1 }}>正在连接收藏集后台...</Alert>
-  }
-  if (props.phase === 'data-error') {
-    return (
-      <Alert
-        severity="warning"
-        icon={<WarningAmberRoundedIcon />}
-        sx={{ mx: { xs: 1.5, sm: 2 }, mb: 1, alignItems: 'flex-start' }}
-        action={
-          <Stack direction="row" spacing={1}>
-            <Button color="inherit" size="small" onClick={props.onPickDataDir} disabled={props.busy}>数据目录</Button>
-          </Stack>
-        }
-      >
-        <Typography fontWeight={900}>数据文件需要处理</Typography>
-        <Typography variant="body2">{props.error || '当前数据无法迁移到此版本。请检查数据目录，或选择其它数据目录。'}</Typography>
-      </Alert>
-    )
-  }
-  if (props.phase !== 'failed') return null
-  return (
-    <Alert
-      severity="error"
-      icon={<WarningAmberRoundedIcon />}
-      sx={{ mx: { xs: 1.5, sm: 2 }, mb: 1, alignItems: 'flex-start' }}
-      action={
-        <Stack direction="row" spacing={1}>
-          <Button color="inherit" size="small" onClick={props.onRestart} disabled={props.busy}>重试</Button>
-          <Button color="inherit" size="small" onClick={props.onPickDataDir} disabled={props.busy}>数据目录</Button>
-        </Stack>
-      }
-    >
-      <Typography fontWeight={900}>后台暂不可用</Typography>
-      <Typography variant="body2">{props.error || props.status?.error || '请重试或选择新的数据目录。'}</Typography>
-    </Alert>
   )
 }
 
@@ -2340,7 +2292,6 @@ function SettingsDialog(props: {
             <InfoBlock label="数据版本" value={`${props.doc.schemaVersion} / ${props.doc.dataVersion}`} />
             <InfoBlock label="可写状态" value={props.status?.writable ? '可写' : '不可写或未知'} />
           </Box>
-          {props.status?.error ? <Alert severity="error" sx={{ mt: 2 }}>{props.status.error}</Alert> : null}
           <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap">
             <Button startIcon={<SplitscreenRoundedIcon />} onClick={props.onPickDataDir} disabled={props.busy}>选择数据目录</Button>
             <Button startIcon={<RestartAltRoundedIcon />} onClick={props.onRestart} disabled={props.busy}>重启后台</Button>

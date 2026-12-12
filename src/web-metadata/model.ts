@@ -1,5 +1,3 @@
-import type { DirectClient } from '../types'
-
 export type Fields = { title: boolean; icon: boolean }
 export type MetadataIntent = { id?: string; fields?: Fields } | null
 export type Plan = {
@@ -25,29 +23,4 @@ export function initialChoices(rows: Plan[], fields?: Fields): Choice[] {
     title: row.fields.title && !row.ambiguous && (fields?.title ?? true),
     icon: row.fields.icon && (fields?.icon ?? true),
   } }))
-}
-
-export function createProgressStore(client: DirectClient) {
-  let snapshot: { rows: Progress[]; error?: string } = { rows: [] }
-  return {
-    snapshot: () => snapshot,
-    subscribe(notify: () => void) {
-      let current = 0
-      const read = async () => {
-        const seq = ++current
-        try {
-          const rows = await client.request<Progress[]>('collections.metadata.status')
-          if (seq !== current) return
-          snapshot = { rows }
-        } catch (error) {
-          if (seq !== current) return
-          snapshot = { ...snapshot, error: String(error) }
-        }
-        notify()
-      }
-      const unsubscribe = client.onCollectionsChanged(read)
-      void read()
-      return () => { current++; unsubscribe() }
-    },
-  }
 }

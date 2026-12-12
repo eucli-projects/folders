@@ -6,10 +6,28 @@ const port = Number(process.argv[2])
 if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error('需要租约分配的网页测试端口')
 const titles = new Map([['/one', '网页甲 &amp; 收藏'], ['/two', '网页乙'], ['/partial', '图标待补'], ['/form', '表单原名'], ['/cli', 'CLI 页面']])
 const icons = new Map([['/tab.svg', '#237e55'], ['/avatar.svg', '#d66b27'], ['/app.svg', '#436991']])
+const pending = new Map()
+const released = new Set()
+function respond(id, res) {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8')
+  res.end(`<title>进度样本 ${id}</title><link rel="icon" href="/tab.svg">`)
+}
 let partialVisits = 0
 http.createServer((req, res) => {
   const route = new URL(req.url, 'http://127.0.0.1').pathname
   if (route === '/ready') return res.end('ready')
+  const gated = /^\/(wait|release)\/([123])$/.exec(route)
+  if (gated) {
+    const [, action, id] = gated
+    if (action === 'release') {
+      released.add(id)
+      if (pending.has(id)) { respond(id, pending.get(id)); pending.delete(id) }
+      return res.end('ok')
+    }
+    if (released.has(id)) return respond(id, res)
+    pending.set(id, res)
+    return
+  }
   if (icons.has(route)) {
     res.setHeader('Content-Type', 'image/svg+xml')
     return res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="12" fill="${icons.get(route)}"/></svg>`)

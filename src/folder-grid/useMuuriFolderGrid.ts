@@ -125,6 +125,11 @@ function syncMuuriItemsWithRenderedElements(grid: Muuri, containerNode: HTMLDivE
   const knownElements = new Set(grid.getItems().map(item => item.getElement()).filter((element): element is HTMLElement => Boolean(element)))
   const addedElements = renderedElements.filter(el => !knownElements.has(el))
   if (addedElements.length) grid.add(addedElements, { layout: false })
+
+  // synchronize() detaches and re-appends every tile, losing keyboard focus even
+  // when a paste only appended items and the DOM is already in the correct order.
+  const ordered = grid.getItems()
+  if (ordered.some((item, index) => item.getElement() !== renderedElements[index])) grid.synchronize()
 }
 
 function toDragEvent(session: DragSession, clientX: number, clientY: number, targetLayout?: FolderGridLayout): FolderGridDragEvent {
@@ -440,7 +445,6 @@ export function useMuuriFolderGrid(options: Options) {
     if (!grid || !gridNode || draggingId) return
     const expectedItemIds = renderedItemIds || items.map(item => item.id)
     syncMuuriItemsWithRenderedElements(grid, gridNode, expectedItemIds)
-    grid.synchronize()
     grid.refreshItems().layout(true)
   }, [draggingId, gridNode, itemSignature, metrics.signature, renderedItemSignature])
 

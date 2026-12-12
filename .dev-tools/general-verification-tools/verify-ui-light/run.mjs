@@ -11,6 +11,7 @@
 // 所有等待都是带上限超时的条件轮询，绝不盲目 sleep；finally 必关闭无头浏览器。
 
 import { verifyExternalGroups } from './external-groups.mjs'
+import { verifyToastGeometry } from './toast.mjs'
 import { customAndRefresh, pasteURLs } from './metadata.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -368,12 +369,12 @@ const READY_STATE_EXPRESSION = `() => {
   const search = document.querySelector('input[placeholder="按名称或路径搜索"]')
   const settings = Array.from(document.querySelectorAll('button')).find(element => (element.textContent || '').trim() === '设置')
   const statusChips = Array.from(document.querySelectorAll('.MuiChip-root')).map(element => (element.textContent || '').trim())
-  const blockingAlert = Array.from(document.querySelectorAll('.MuiAlert-root')).find(element => /MuiAlert-(standard|filled)(Error|Warning)/.test(element.className))
+  const blockingAlert = document.querySelector('[data-toast][role="alert"], [data-toast] [role="alert"], .MuiAlert-standardError, .MuiAlert-standardWarning, .MuiAlert-filledError, .MuiAlert-filledWarning')
   return {
     groupVisible: visible(group),
     searchVisible: visible(search),
     settingsVisible: visible(settings),
-    starting: statusChips.includes('启动中') || statusChips.includes('需处理') || statusChips.includes('数据异常'),
+    starting: document.querySelector('main')?.dataset.phase !== 'ready' || statusChips.includes('启动中') || statusChips.includes('需处理') || statusChips.includes('数据异常'),
     blockingAlert: blockingAlert ? (blockingAlert.textContent || '').trim() : '',
     url: location.href,
   }
@@ -546,7 +547,7 @@ async function runInner() {
         pressed: document.querySelector('button[aria-label="网址"]')?.getAttribute('aria-pressed') === 'true',
         emptyTitle: document.body.textContent.includes('暂无收藏网址'),
         blockingAlert: (() => {
-          const alert = Array.from(document.querySelectorAll('.MuiAlert-root')).find(element => /MuiAlert-(standard|filled)(Error|Warning)/.test(element.className))
+          const alert = document.querySelector('[data-toast][role="alert"], [data-toast] [role="alert"], .MuiAlert-standardError, .MuiAlert-standardWarning, .MuiAlert-filledError, .MuiAlert-filledWarning')
           return alert ? (alert.textContent || '').trim() : ''
         })(),
       })`, '分类状态')
@@ -631,6 +632,10 @@ async function runInner() {
     report.steps.push('metadata-favicon-first', 'metadata-manual-avatar', 'metadata-selective-refresh')
     mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '网页信息异常收集器')))
     log('网址连续粘贴、部分失败补全、标签图标优先、手选头像和单项重取通过')
+    driver.step(verifyToastGeometry, { base: website })
+    report.steps.push('toast-position-stable', 'toast-progress-in-place', 'toast-auto-dismiss')
+    mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '悬浮反馈异常收集器')))
+    log('悬浮提示原位更新、进度总数、自动消失、焦点和网格坐标不变通过')
     report.screenshotBytes = driver.screenshot(SCREENSHOT_FILE)
 
     if (report.consoleErrors.length || report.pageErrors.length || report.rejections.length) {

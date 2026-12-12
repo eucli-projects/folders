@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -54,6 +55,28 @@ func TestCollectionTargetOpenCommands(t *testing.T) {
 	}
 	if folderCommand.Name != "explorer" || len(folderCommand.Args) != 1 || folderCommand.Args[0] != `E:\Projects` {
 		t.Fatalf("unexpected windows folder open command: %#v", folderCommand)
+	}
+}
+
+func TestSanitizedExternalEnvRemovesWebView2UserDataFolder(t *testing.T) {
+	input := []string{
+		`PATH=C:\Windows\System32`,
+		`WEBVIEW2_USER_DATA_FOLDER=E:\poison\upper`,
+		`webview2_user_data_folder=E:\poison\lower`,
+		`WebView2_User_Data_Folder=E:\poison\mixed`,
+		`WEBVIEW2_USER_DATA_FOLDER_EXTRA=keep-me`,
+		`FW_APP_DATA_DIR=E:\folders\data`,
+		`=C:=C:\work`,
+	}
+	got := sanitizedExternalEnv(input)
+	want := []string{
+		`PATH=C:\Windows\System32`,
+		`WEBVIEW2_USER_DATA_FOLDER_EXTRA=keep-me`,
+		`FW_APP_DATA_DIR=E:\folders\data`,
+		`=C:=C:\work`,
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("unexpected sanitized env:\ngot:  %#v\nwant: %#v", got, want)
 	}
 }
 

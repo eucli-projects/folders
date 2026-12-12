@@ -47,8 +47,9 @@ const (
 	defaultDesktopIconGap = 0
 	minDesktopIconGap     = 0
 	maxDesktopIconGap     = 64
-	minDesktopIconScale   = 0.75
-	maxDesktopIconScale   = 1.35
+	minDesktopIconScale       = 0.75
+	maxDesktopIconScale       = 1.35
+	webview2UserDataFolderEnv = "WEBVIEW2_USER_DATA_FOLDER"
 )
 
 const defaultDesktopIconScale = minDesktopIconScale
@@ -484,6 +485,7 @@ func main() {
 }
 
 func run() error {
+	_ = os.Unsetenv(webview2UserDataFolderEnv)
 	token := strings.TrimSpace(os.Getenv("FW_APP_SESSION_TOKEN"))
 	if token == "" {
 		return errors.New("folders backend missing FW_APP_SESSION_TOKEN")
@@ -3348,7 +3350,21 @@ func (command systemOpenCommand) start() error {
 	if strings.TrimSpace(command.Name) == "" {
 		return errors.New("open command is required")
 	}
-	return exec.Command(command.Name, command.Args...).Start()
+	cmd := exec.Command(command.Name, command.Args...)
+	cmd.Env = sanitizedExternalEnv(os.Environ())
+	return cmd.Start()
+}
+
+func sanitizedExternalEnv(env []string) []string {
+	cleaned := make([]string, 0, len(env))
+	for _, entry := range env {
+		key, _, found := strings.Cut(entry, "=")
+		if found && strings.EqualFold(key, webview2UserDataFolderEnv) {
+			continue
+		}
+		cleaned = append(cleaned, entry)
+	}
+	return cleaned
 }
 
 func openCollectionTarget(target collectionTarget) error {

@@ -5,7 +5,8 @@
 // 用 JSON.stringify 直接写出合法的 launch.local.json（实例名 + 租约数据目录，
 // 避免文本模板替换破坏 Windows 路径），再以 --fw-launched --fw-action hide
 // 静默拉起副本里的 folders.exe，并通过 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
-// 打开本租约独占的 CDP 端口供验收原子接入。
+// 打开本租约独占的 CDP 端口供验收原子接入；同时向子进程注入毒化的
+// WEBVIEW2_USER_DATA_FOLDER，用于验证应用不依赖也不受外部环境变量劫持。
 //
 // 进程纪律：SIGINT / SIGTERM 或桌面进程退出时，Windows 下用
 // taskkill /T /F 回收整棵桌面进程树（含 WebView2 子进程）。
@@ -105,14 +106,18 @@ function main() {
   const { runDir, executablePath } = prepareAppCopy(appDir, tempDir)
   const launchConfigPath = path.join(runDir, 'launch.local.json')
   fs.writeFileSync(launchConfigPath, JSON.stringify({ instance, dataDir }, null, 2))
+  const poisonWebView2Dir = path.join(tempDir, 'poison-webview2-env')
+  fs.rmSync(poisonWebView2Dir, { recursive: true, force: true })
   log(`已组装静默副本：${runDir}`)
   log(`实例：${instance}；数据目录：${dataDir}；CDP 端口：${cdpPort}`)
+  log(`已注入毒化 WEBVIEW2_USER_DATA_FOLDER：${poisonWebView2Dir}`)
 
   desktop = spawn(executablePath, ['--fw-launched', '--fw-action', 'hide'], {
     cwd: runDir,
     env: {
       ...process.env,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${cdpPort}`,
+      WEBVIEW2_USER_DATA_FOLDER: poisonWebView2Dir,
     },
     stdio: ['ignore', 'inherit', 'inherit'],
     windowsHide: true,

@@ -1,0 +1,37 @@
+> 归属：[仓库总入口](../README.md)
+
+# folders-cli
+
+独立的本机命令行工具，用于管理运行中的 Folders 收藏集。支持分类、分组、收藏、收纳夹和「全部」图标引用；不负责启动应用、打开目标或操作原始文件。
+
+## 连接与验证
+
+1. 在 Folders 的「设置 → 外部控制访问」启用服务，选定端口、生成或填写 Key 并保存。以界面显示的运行地址为准。服务默认关闭，只监听 `127.0.0.1`。更换数据目录后请检查新目录的外部控制设置。
+2. 将复制的 Key 通过标准输入或 `--key-file <路径>` 交给 CLI。下面是 PowerShell 示例，端口按实际设置填写：
+
+```powershell
+Get-Clipboard -Raw | folders-cli config set --port 18766 --key-file -
+folders-cli health
+folders-cli group list --category all
+folders-cli item search "文档" --json
+```
+
+配置默认保存在可执行文件旁的 `config.json`，其中包含明文 Key，切勿分享或提交。`config show` 仅显示掩码。每份配置对应一个本机实例；使用 `--config <路径>` 切换，每次调用也可临时传入连接参数。修改服务端口或 Key 后，需要更新 CLI 连接配置。
+
+## 「全部」的分组
+
+「全部」展示手动选中的引用。每个分组独立选图与布局，同一收藏可以出现在不同组中。旧版的选图会归在原来的「全部」组。移除引用只影响所在组，移除源收藏会同步清理关联的引用。解散分组时，内容移入剩余首组；遇到相同来源的图标，保留接收组的位置。
+
+`folders-cli guide` 列出分主题说明，`folders-cli guide group` 介绍来源 ID 和引用 ID，`folders-cli <命令> --help` 查询参数。修改或移除前，使用查询返回的 `version` 作为 `--expected-version`；版本冲突时重新核对目标。自动化调用可用 `--json`，成功写 stdout，失败写 stderr，退出码见 `--help`。
+
+## 构建与验证
+
+从完整仓库根目录运行（需要 Go 1.22 或更高版本）：
+
+```sh
+pnpm run build:cli
+go -C cli test ./...
+go -C backend-go test -tags integration -run TestCLIWithFolders ./...
+```
+
+构建输出为 `cli/folders-cli.exe`，可单独分发。集成测试启动隔离的本机测试服务，与正式收藏数据无关。

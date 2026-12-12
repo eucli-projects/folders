@@ -5,6 +5,8 @@
   "packageManager": "pnpm@11.22.0",
   "type": "module",
   "scripts": {
+    "build:cli": "go -C cli build -trimpath -o folders-cli.exe ./cmd/folders-cli",
+    "test:cli": "go -C cli test -count=1 ./...",
     "build:backend": "node scripts/build-backend.mjs",
     "build:resources": "node scripts/build-resources.mjs",
     "test:item-creation-target": "node --test --import ./scripts/register-layout-tests.mjs scripts/item-creation-target.test.mjs",

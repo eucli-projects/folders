@@ -1,0 +1,114 @@
+import { spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import path from 'node:path'
+
+// Each browser step is self-contained: playwright-cli evaluates it in its page driver.
+async function enableAndCreateGroup(page, { port, fixture, group }) {
+  const button = name => page.getByRole('button', { name, exact: true })
+  const dialog = page.getByRole('dialog')
+  await button('设置').click()
+  const access = dialog.getByLabel('启用外部控制')
+  await access.waitFor()
+  if (await access.isChecked()) throw new Error('空租约默认启用了外部访问')
+  await access.check()
+  await dialog.getByLabel('监听端口').fill(port)
+  const key = dialog.getByLabel('访问 Key', { exact: true })
+  const save = button('保存外部控制设置')
+  if (await save.isEnabled()) throw new Error('空 Key 不应允许保存')
+  await button('生成 Key').click()
+  await dialog.getByText('新 Key 保存后生效', { exact: false }).waitFor()
+  if (await key.getAttribute('type') !== 'password' || !(await key.evaluate(input => input.value.length >= 16))) {
+    throw new Error('新 Key 未正确生成或未保持隐藏')
+  }
+  // Never export the generated value, even to a test report. Only the lease-local fixture is used.
+  await key.fill(fixture)
+  await save.click()
+  await dialog.getByText(`运行中 · 127.0.0.1:${port}`, { exact: true }).waitFor()
+  await button('完成').click()
+  await dialog.waitFor({ state: 'hidden' })
+  await page.locator('button[aria-label="全部"]').click()
+  const select = page.getByRole('combobox', { name: '分组', exact: true })
+  await select.filter({ hasText: '全部' }).waitFor()
+  await button('编辑分组').click()
+  await dialog.getByRole('button', { name: '新建', exact: true }).click()
+  await dialog.getByLabel('分组名称').fill(group)
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  await select.click()
+  await page.getByRole('option', { name: group, exact: true }).click()
+  await select.filter({ hasText: group }).waitFor()
+}
+
+async function verifyLiveIconAndSelection(page, { group, name }) {
+  const select = page.getByRole('combobox', { name: '分组', exact: true })
+  const icon = page.locator(`[aria-label="打开：${name}"]`).first()
+  await icon.waitFor()
+  await select.click()
+  await page.getByRole('option', { name: '全部', exact: true }).click()
+  await select.filter({ hasText: '全部' }).waitFor()
+  await icon.waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: '选择图标', exact: true }).click()
+  const check = page.getByLabel(`选择${name}`, { exact: true })
+  await check.waitFor()
+  if (await check.isChecked()) throw new Error('其他组的引用泄漏到当前组')
+  await check.check()
+  await page.getByRole('button', { name: '保存选择', exact: true }).click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  await icon.waitFor()
+  await select.click()
+  await page.getByRole('option', { name: group, exact: true }).click()
+  await select.filter({ hasText: group }).waitFor()
+  await icon.waitFor()
+}
+
+async function verifyRestoredAndDisable(page, { group, name, port }) {
+  await page.locator('button[aria-label="全部"][aria-pressed="true"]').waitFor()
+  await page.getByRole('combobox', { name: '分组', exact: true }).filter({ hasText: group }).waitFor()
+  await page.locator(`[aria-label="打开：${name}"]`).first().waitFor()
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByText(`运行中 · 127.0.0.1:${port}`, { exact: true }).waitFor()
+  await dialog.getByLabel('启用外部控制').uncheck()
+  await dialog.getByRole('button', { name: '保存外部控制设置', exact: true }).click()
+  await dialog.getByText('外部控制已关闭。', { exact: true }).waitFor()
+  await dialog.getByRole('button', { name: '完成', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+}
+
+function leaseCLI(repo, tempDir, port, fixture) {
+  const exe = path.join(tempDir, process.platform === 'win32' ? 'folders-cli.exe' : 'folders-cli')
+  const opts = { cwd: repo, encoding: 'utf8', windowsHide: true, timeout: 60_000 }
+  const build = spawnSync('go', ['-C', 'cli', 'build', '-o', exe, './cmd/folders-cli'], opts)
+  if (build.status !== 0) throw new Error(`CLI 编译失败：${build.error ?? build.stderr}`)
+  return (args, code = 0) => {
+    const result = spawnSync(exe, ['--json', '--config', path.join(tempDir, 'test-connection.json'),
+      '--key-file', '-', '--port', port, ...args], { ...opts, input: fixture })
+    if (result.status !== code) throw new Error(`CLI ${args[0]} ${args[1] ?? ''} 退出码 ${result.status}，预期 ${code}`)
+    const reply = JSON.parse(code ? result.stderr : result.stdout)
+    if (reply.ok !== (code === 0)) throw new Error(`CLI 回执与退出码 ${code} 不符`)
+    return reply
+  }
+}
+
+export function verifyExternalGroups({ driver, repo, tempDir, port, steps, reload }) {
+  const fixture = randomUUID()
+  const group = '混合收藏-联调'
+  const name = '联调网址-01'
+  const cli = leaseCLI(repo, tempDir, port, fixture)
+  driver.step(enableAndCreateGroup, { port, fixture, group })
+  cli(['health'])
+  steps.push('external-settings-enabled', 'all-group-created')
+  const groups = cli(['group', 'list', '--category', 'all']).data
+  const created = groups.find(g => g.name === group)
+  if (!created) throw new Error('CLI 未读到界面创建的全部分组')
+  const item = cli(['item', 'add', '--category', 'url', '--group', 'default', '--name', name, '--url', 'https://example.com/check'])
+  cli(['all-view', 'add', '--source', 'url', '--id', item.id, '--group', created.id])
+  driver.step(verifyLiveIconAndSelection, { group, name })
+  const refs = cli(['all-view', 'list']).data.filter(x => x.sourceItemId === item.id)
+  if (refs.length !== 2 || new Set(refs.map(x => x.groupId)).size !== 2) throw new Error('按组选图覆盖了其他分组')
+  steps.push('cli-live-refresh', 'all-selection-isolated')
+  reload()
+  driver.step(verifyRestoredAndDisable, { group, name, port })
+  cli(['health'], 3)
+  steps.push('all-group-restored', 'external-settings-disabled')
+}

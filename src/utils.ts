@@ -16,7 +16,7 @@ export const DEFAULT_LAUNCH_INFO: FwLaunchInfo = { launched: false, standalone: 
 
 export const DEFAULT_DOC: CollectionsDoc = {
   schemaVersion: 1,
-  dataVersion: 9,
+  dataVersion: 10,
   activeCategoryId: DEFAULT_DATA_CATEGORY_ID,
   categoryOrder: DEFAULT_VIEW_CATEGORY_ORDER,
   categories: [createDefaultWorkspace('folder'), createDefaultWorkspace('url'), createDefaultWorkspace('file')],

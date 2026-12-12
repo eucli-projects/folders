@@ -13,6 +13,9 @@ src-tauri/binaries/
 target/
 
 # ---------- Go 构建产物 ----------
+cli/*.exe
+cli/config.json
+cli/config.json.tmp
 backend-go/*.exe
 backend-go/*.test
 *.test.exe

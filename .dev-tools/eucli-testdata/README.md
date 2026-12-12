@@ -136,7 +136,7 @@ node .dev-tools/eucli-testdata/cli.mjs clean --out "$env:TEMP\eucli-demo" --json
   "tool": "folders-testdata",
   "schemaVersion": 1,
   "dataSchemaVersion": 1,
-  "dataVersion": 9,
+  "dataVersion": 10,
   "batches": [
     {
       "batchIndex": 1,

@@ -1,0 +1,11 @@
+{
+  "id": "folders-cli",
+  "name": "folders-cli",
+  "description": "Folders 收藏集命令行管理工具（分类、分组、收藏、收纳夹与全部视图）",
+  "versionSource": "cli/release.json",
+  "package": {
+    "windowsExecutable": "folders-cli.exe",
+    "include": ["cli/README.md"]
+  },
+  "verify": { "versionArgs": ["--version"] }
+}

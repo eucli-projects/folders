@@ -102,10 +102,24 @@ class FoldersDirectClient implements DirectClient {
   private seq = 0
   private closed = false
   private readonly pending = new Map<string, PendingRequest>()
+  private revision = 0
+  private readonly changeListeners = new Set<() => void>()
   private readonly cleanupResumeTriggers: () => void
 
   constructor() {
     this.cleanupResumeTriggers = installResumeTriggers(() => this.scheduleReconnect(true))
+  }
+
+  collectionsRevision = () => this.revision
+
+  onCollectionsChanged = (listener: () => void) => {
+    this.changeListeners.add(listener)
+    return () => { this.changeListeners.delete(listener) }
+  }
+
+  private notifyChanges() {
+    this.revision++
+    this.changeListeners.forEach(listener => listener())
   }
 
   open = async (): Promise<void> => {
@@ -181,6 +195,7 @@ class FoldersDirectClient implements DirectClient {
   close = () => {
     this.closed = true
     if (this.reconnectTimer) window.clearTimeout(this.reconnectTimer)
+    this.changeListeners.clear()
     this.cleanupResumeTriggers()
     this.rejectPending(new Error('后台连接已关闭'))
     const ws = this.ws
@@ -234,7 +249,8 @@ class FoldersDirectClient implements DirectClient {
   private handleMessage(event: MessageEvent) {
     let frame: any = null
     try { frame = JSON.parse(String(event.data)) } catch { return }
-    if (!frame) return
+    if (!frame || this.ws !== event.target) return
+    if (frame.type === 'event' && frame.event === 'collections.changed') { this.notifyChanges(); return }
     const id = String(frame.id || '')
     const entry = this.pending.get(id)
     if (!entry) return
@@ -282,6 +298,7 @@ class FoldersDirectClient implements DirectClient {
       if (ws.readyState !== WebSocket.CLOSED) ws.close()
     }
     await this.ensureConnected()
+    this.notifyChanges()
   }
 
   private rejectPending(error: Error) {

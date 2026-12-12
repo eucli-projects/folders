@@ -82,7 +82,7 @@ export function createDefaultDataDoc({ dataSchemaVersion, dataVersion, updatedAt
     activeCategoryId: 'folder',
     categoryOrder: [...VIEW_CATEGORY_ORDER],
     categories,
-    allView: { items: [], desktop: { iconLayout: defaultIconLayout() } },
+    allView: { groups: [{ id: DEFAULT_GROUP_ID, name: '全部' }], items: [], desktop: { iconLayout: defaultIconLayout() } },
     uiState: {
       activeCategoryId: 'all',
       groupIdByCategory: {
@@ -482,9 +482,9 @@ export function ensureUIState(doc) {
     doc.uiState.activeCategoryId = 'all'
   }
   const groupMap = isPlainObject(doc.uiState.groupIdByCategory) ? doc.uiState.groupIdByCategory : {}
-  const nextMap = { all: DEFAULT_GROUP_ID }
-  for (const categoryId of CONCRETE_CATEGORY_IDS) {
-    const category = findCategory(doc, categoryId)
+  const nextMap = {}
+  for (const categoryId of VIEW_CATEGORY_ORDER) {
+    const category = categoryId === 'all' ? doc.allView : findCategory(doc, categoryId)
     const current = groupMap[categoryId]
     nextMap[categoryId] =
       typeof current === 'string' && findGroup(category, current)

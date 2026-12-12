@@ -164,6 +164,8 @@ export type RequestOptions = {
 }
 
 export type DirectClient = {
+  collectionsRevision(): number
+  onCollectionsChanged(listener: () => void): () => void
   request<T>(method: string, params?: unknown, options?: RequestOptions): Promise<T>
   assetUrl(assetId: string): string
   close(): void

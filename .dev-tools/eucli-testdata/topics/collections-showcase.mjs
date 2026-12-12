@@ -142,6 +142,7 @@ function ensureAllViewItem(doc, { categoryId, itemId, pageOrder, layoutX, layout
     return false
   }
   items.push({
+    groupId: doc.uiState.groupIdByCategory.all,
     categoryId,
     itemId,
     pageOrder,

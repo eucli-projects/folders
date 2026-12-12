@@ -33,7 +33,7 @@ import (
 
 const (
 	dataSchemaVersion     = 1
-	dataVersion           = 9
+	dataVersion           = 10
 	dataFile              = "data.json"
 	metaFile              = "_meta.json"
 	assetsDir             = "assets"
@@ -55,8 +55,10 @@ const (
 const defaultDesktopIconScale = minDesktopIconScale
 
 type service struct {
-	dataDir string
-	mu      sync.Mutex
+	external externalService
+	changes  collectionChanges
+	dataDir  string
+	mu       sync.Mutex
 }
 
 type collectionGroup struct {
@@ -242,13 +244,7 @@ type desktopStateInput struct {
 }
 
 type allViewItemReference struct {
-	CategoryID string            `json:"categoryId"`
-	ItemID     string            `json:"itemId"`
-	PageOrder  int64             `json:"pageOrder"`
-	Layout     *folderGridLayout `json:"layout,omitempty"`
-}
-
-type allViewItemReferenceInput struct {
+	GroupID    string            `json:"groupId"`
 	CategoryID string            `json:"categoryId"`
 	ItemID     string            `json:"itemId"`
 	PageOrder  int64             `json:"pageOrder"`
@@ -256,13 +252,15 @@ type allViewItemReferenceInput struct {
 }
 
 type allCategoryView struct {
+	Groups  []collectionGroup      `json:"groups"`
 	Items   []allViewItemReference `json:"items"`
 	Desktop desktopState           `json:"desktop"`
 }
 
 type allCategoryViewInput struct {
-	Items   *[]allViewItemReferenceInput `json:"items"`
-	Desktop *desktopStateInput           `json:"desktop"`
+	Groups  *[]collectionGroup      `json:"groups"`
+	Items   *[]allViewItemReference `json:"items"`
+	Desktop *desktopStateInput      `json:"desktop"`
 }
 
 type foldersUIState struct {
@@ -346,7 +344,8 @@ type categoryPayload struct {
 }
 
 type allViewSelectionPayload struct {
-	Items []allViewSelectionItem `json:"items"`
+	GroupID string                 `json:"groupId"`
+	Items   []allViewSelectionItem `json:"items"`
 }
 
 type allViewSelectionItem struct {
@@ -526,6 +525,8 @@ func run() error {
 	})
 	server := &http.Server{Handler: mux}
 
+	svc.startExternal()
+	defer svc.external.stop()
 	addr := listener.Addr().(*net.TCPAddr)
 	writeReady(addr.Port)
 	log.Printf("ready {\"url\":\"ws://127.0.0.1:%d\"}", addr.Port)
@@ -548,6 +549,8 @@ func newService() (*service, error) {
 func handleConnection(conn *websocket.Conn, svc *service) {
 	defer func() { _ = conn.Close() }()
 	writer := &connectionWriter{conn: conn}
+	unsubscribe := svc.changes.subscribe(writer)
+	defer unsubscribe()
 	requests := newActiveRequestRegistry()
 	defer requests.cancelAll()
 	for {
@@ -600,6 +603,9 @@ func (svc *service) dispatchSafe(ctx context.Context, method string, params json
 }
 
 func (svc *service) dispatch(ctx context.Context, method string, params json.RawMessage, progress requestProgress) (any, error) {
+	if strings.HasPrefix(method, "external.") {
+		return svc.externalRPC(method, params)
+	}
 	if method == "collections.web-icons.discover" {
 		return svc.dispatchWebIconDiscovery(ctx, params, progress)
 	}
@@ -671,7 +677,7 @@ func (svc *service) dispatchWorkspaceMethod(method string, params json.RawMessag
 		if err := json.Unmarshal(params, &payload); err != nil {
 			return nil, fmt.Errorf("invalid all view selection payload: %w", err)
 		}
-		return svc.saveAllViewSelection(payload.Items)
+		return svc.saveAllViewSelection(payload.GroupID, payload.Items)
 	case "collections.category-order.save":
 		var payload categoryOrderPayload
 		if err := json.Unmarshal(params, &payload); err != nil {
@@ -804,9 +810,6 @@ func (svc *service) dispatchDesktopMethod(method string, params json.RawMessage)
 		if err := json.Unmarshal(params, &payload); err != nil {
 			return nil, fmt.Errorf("invalid desktop layout payload: %w", err)
 		}
-		if normalizeViewCategoryID(payload.CategoryID) == "all" {
-			return svc.saveAllViewDesktopLayouts(payload)
-		}
 		return svc.saveCollectionDesktopLayouts(payload)
 	case "collections.desktop.wallpaper.save":
 		var payload categoryWallpaperPayload
@@ -932,7 +935,7 @@ func (svc *service) saveUIState(raw foldersUIState) (foldersUIState, error) {
 	if err != nil {
 		return foldersUIState{}, err
 	}
-	next, err := normalizeUIState(raw, doc.Categories)
+	next, err := normalizeUIState(raw, doc.Categories, doc.AllView.Groups)
 	if err != nil {
 		return foldersUIState{}, err
 	}
@@ -962,47 +965,6 @@ func (svc *service) readAllViewCandidates() ([]allViewItemCandidate, error) {
 		}
 	}
 	return candidates, nil
-}
-
-func (svc *service) saveAllViewSelection(items []allViewSelectionItem) (categoryWorkspaceView, error) {
-	doc, err := svc.readCollections()
-	if err != nil {
-		return categoryWorkspaceView{}, err
-	}
-	itemByRef := sourceItemByAllViewRef(doc.Categories)
-	existingByRef := map[string]allViewItemReference{}
-	for _, item := range doc.AllView.Items {
-		existingByRef[allViewRefKey(item.CategoryID, item.ItemID)] = item
-	}
-	selected := make([]allViewItemReference, 0, len(items))
-	seen := map[string]bool{}
-	nextOrder := nextAllViewPageOrder(doc.AllView.Items)
-	for _, raw := range items {
-		categoryID := normalizeCategoryID(raw.CategoryID)
-		itemID := strings.TrimSpace(raw.ItemID)
-		key := allViewRefKey(categoryID, itemID)
-		if categoryID == "" || itemID == "" {
-			return categoryWorkspaceView{}, errors.New("all view item categoryId and itemId are required")
-		}
-		if seen[key] {
-			return categoryWorkspaceView{}, fmt.Errorf("duplicate all view item: %s", key)
-		}
-		if _, ok := itemByRef[key]; !ok {
-			return categoryWorkspaceView{}, fmt.Errorf("all view source item not found: %s", key)
-		}
-		item, exists := existingByRef[key]
-		if !exists {
-			item = allViewItemReference{CategoryID: categoryID, ItemID: itemID, PageOrder: nextOrder}
-			nextOrder++
-		}
-		selected = append(selected, item)
-		seen[key] = true
-	}
-	doc.AllView.Items = selected
-	if err := svc.writeCollections(doc); err != nil {
-		return categoryWorkspaceView{}, err
-	}
-	return svc.readWorkspaceView("all")
 }
 
 func (svc *service) readDesktopWallpaperDeck() (desktopWallpaperDeck, error) {
@@ -1050,12 +1012,17 @@ func (svc *service) updateWorkspace(categoryID string, mutate func(workspace *ca
 		return categoryWorkspaceView{}, err
 	}
 	doc.Categories[index] = workspace
+	doc.ActiveCategoryID = workspace.ID
+	pruneMissingSources(&doc, workspace)
+	return svc.commitWorkspace(doc, workspace)
+}
+
+func (svc *service) commitWorkspace(doc collectionsDoc, workspace categoryWorkspace) (categoryWorkspaceView, error) {
 	uiState, err := uiStateWithWorkspaceSelection(doc.UIState, workspace)
 	if err != nil {
 		return categoryWorkspaceView{}, err
 	}
 	doc.UIState = uiState
-	doc.ActiveCategoryID = workspace.ID
 	if err := svc.writeCollections(doc); err != nil {
 		return categoryWorkspaceView{}, err
 	}
@@ -1078,64 +1045,6 @@ func (svc *service) updateAllViewDesktop(mutate func(desktop *desktopState) erro
 
 func workspaceView(doc collectionsDoc, workspace categoryWorkspace) categoryWorkspaceView {
 	return categoryWorkspaceView{SchemaVersion: doc.SchemaVersion, DataVersion: doc.DataVersion, CategoryOrder: append([]string(nil), doc.CategoryOrder...), ID: workspace.ID, Groups: workspace.Groups, Items: workspace.Items, Containers: workspace.Containers, Desktop: workspace.Desktop, UIState: doc.UIState}
-}
-
-func allWorkspaceView(doc collectionsDoc) (categoryWorkspaceView, error) {
-	workspace, err := buildAllCategoryWorkspace(doc)
-	if err != nil {
-		return categoryWorkspaceView{}, err
-	}
-	return categoryWorkspaceView{SchemaVersion: doc.SchemaVersion, DataVersion: doc.DataVersion, CategoryOrder: append([]string(nil), doc.CategoryOrder...), ID: workspace.ID, Groups: workspace.Groups, Items: workspace.Items, Containers: workspace.Containers, Desktop: workspace.Desktop, UIState: doc.UIState}, nil
-}
-
-func buildAllCategoryWorkspace(doc collectionsDoc) (categoryWorkspace, error) {
-	itemByRef := sourceItemByAllViewRef(doc.Categories)
-	items := make([]collectionItem, 0, len(doc.AllView.Items))
-	for _, ref := range doc.AllView.Items {
-		item, ok := itemByRef[allViewRefKey(ref.CategoryID, ref.ItemID)]
-		if !ok {
-			return categoryWorkspace{}, fmt.Errorf("all view source item not found: %s", allViewRefKey(ref.CategoryID, ref.ItemID))
-		}
-		item.ID = allViewItemID(ref.CategoryID, ref.ItemID)
-		item.SourceCategoryID = ref.CategoryID
-		item.SourceItemID = ref.ItemID
-		item.GroupID = defaultGroupID
-		item.ContainerID = ""
-		item.ContainerLayout = nil
-		item.Layout = ref.Layout
-		item.PageOrder = ref.PageOrder
-		items = append(items, item)
-	}
-	return categoryWorkspace{ID: "all", Groups: []collectionGroup{{ID: defaultGroupID, Name: "全部"}}, Items: items, Containers: []desktopContainer{}, Desktop: doc.AllView.Desktop}, nil
-}
-
-func sourceItemByAllViewRef(categories []categoryWorkspace) map[string]collectionItem {
-	items := map[string]collectionItem{}
-	for _, workspace := range categories {
-		for _, item := range workspace.Items {
-			items[allViewRefKey(workspace.ID, item.ID)] = item
-		}
-	}
-	return items
-}
-
-func allViewRefKey(categoryID string, itemID string) string {
-	return normalizeCategoryID(categoryID) + ":" + strings.TrimSpace(itemID)
-}
-
-func allViewItemID(categoryID string, itemID string) string {
-	sum := sha1.Sum([]byte(allViewRefKey(categoryID, itemID)))
-	return fmt.Sprintf("all-%s-%s", normalizeCategoryID(categoryID), hex.EncodeToString(sum[:])[:12])
-}
-
-func nextAllViewPageOrder(items []allViewItemReference) int64 {
-	var max int64 = -1
-	for _, item := range items {
-		if item.PageOrder > max {
-			max = item.PageOrder
-		}
-	}
-	return max + 1
 }
 
 func workspaceByID(doc collectionsDoc, categoryID string) (categoryWorkspace, int, error) {
@@ -1237,7 +1146,7 @@ func normalizeViewCategoryOrder(rawOrder []string) ([]string, error) {
 	return order, nil
 }
 
-func normalizeUIState(raw foldersUIState, categories []categoryWorkspace) (foldersUIState, error) {
+func normalizeUIState(raw foldersUIState, categories []categoryWorkspace, allGroups []collectionGroup) (foldersUIState, error) {
 	activeCategoryID := normalizeViewCategoryID(raw.ActiveCategoryID)
 	if activeCategoryID == "" {
 		return foldersUIState{}, fmt.Errorf("uiState activeCategoryId is invalid: %s", strings.TrimSpace(raw.ActiveCategoryID))
@@ -1245,7 +1154,7 @@ func normalizeUIState(raw foldersUIState, categories []categoryWorkspace) (folde
 	if raw.GroupIDByCategory == nil {
 		return foldersUIState{}, errors.New("uiState groupIdByCategory is required")
 	}
-	workspaceByCategory := map[string]categoryWorkspace{}
+	workspaceByCategory := map[string]categoryWorkspace{"all": {ID: "all", Groups: allGroups}}
 	for _, workspace := range categories {
 		workspaceByCategory[workspace.ID] = workspace
 	}
@@ -1273,9 +1182,6 @@ func normalizeUIState(raw foldersUIState, categories []categoryWorkspace) (folde
 }
 
 func viewHasNoGroups(categoryID string, workspaceByCategory map[string]categoryWorkspace) bool {
-	if categoryID == "all" {
-		return false
-	}
 	workspace, ok := workspaceByCategory[categoryID]
 	return ok && len(workspace.Groups) == 0
 }
@@ -1298,9 +1204,6 @@ func uiStateWithWorkspaceSelection(raw foldersUIState, workspace categoryWorkspa
 }
 
 func viewGroupExists(categoryID string, groupID string, workspaceByCategory map[string]categoryWorkspace) bool {
-	if categoryID == "all" {
-		return groupID == defaultGroupID
-	}
 	workspace, ok := workspaceByCategory[categoryID]
 	if !ok {
 		return false
@@ -1465,7 +1368,7 @@ func (svc *service) updateItemInput(categoryID string, payload collectionItemInp
 }
 
 func (svc *service) removeItem(categoryID string, id string) (categoryWorkspaceView, error) {
-	return svc.updateWorkspace(categoryID, func(workspace *categoryWorkspace) error {
+	return svc.updateViewWorkspace(categoryID, func(workspace *categoryWorkspace) error {
 		id = strings.TrimSpace(id)
 		if id == "" {
 			return errors.New("item id is required")
@@ -1506,7 +1409,7 @@ func (svc *service) openItem(categoryID string, id string) (map[string]any, erro
 }
 
 func (svc *service) moveItemToGroup(payload itemGroupTransferPayload) (categoryWorkspaceView, error) {
-	return svc.updateWorkspace(payload.CategoryID, func(workspace *categoryWorkspace) error {
+	return svc.updateViewWorkspace(payload.CategoryID, func(workspace *categoryWorkspace) error {
 		id := strings.TrimSpace(payload.ID)
 		if id == "" {
 			return errors.New("item id is required")
@@ -1539,7 +1442,7 @@ func (svc *service) moveItemToGroup(payload itemGroupTransferPayload) (categoryW
 }
 
 func (svc *service) copyItemToGroup(payload itemGroupTransferPayload) (categoryWorkspaceView, error) {
-	return svc.updateWorkspace(payload.CategoryID, func(workspace *categoryWorkspace) error {
+	return svc.updateViewWorkspace(payload.CategoryID, func(workspace *categoryWorkspace) error {
 		id := strings.TrimSpace(payload.ID)
 		if id == "" {
 			return errors.New("item id is required")
@@ -1613,7 +1516,7 @@ func (svc *service) saveCollectionDesktopLayouts(payload categoryDesktopLayoutSa
 	if len(payload.Items) == 0 {
 		return svc.readWorkspaceView(payload.CategoryID)
 	}
-	return svc.updateWorkspace(payload.CategoryID, func(workspace *categoryWorkspace) error {
+	return svc.updateViewWorkspace(payload.CategoryID, func(workspace *categoryWorkspace) error {
 		doc := workspaceDoc(*workspace)
 		view, err := applyDesktopLayouts(doc, desktopLayoutSavePayload{GroupID: payload.GroupID, Items: payload.Items})
 		if err != nil {
@@ -1622,47 +1525,6 @@ func (svc *service) saveCollectionDesktopLayouts(payload categoryDesktopLayoutSa
 		applyWorkspaceDoc(workspace, view)
 		return nil
 	})
-}
-
-func (svc *service) saveAllViewDesktopLayouts(payload categoryDesktopLayoutSavePayload) (categoryWorkspaceView, error) {
-	if len(payload.Items) == 0 {
-		return svc.readWorkspaceView("all")
-	}
-	groupID := strings.TrimSpace(payload.GroupID)
-	if groupID != defaultGroupID {
-		return categoryWorkspaceView{}, errors.New("all view desktop layout group must be default")
-	}
-	doc, err := svc.readCollections()
-	if err != nil {
-		return categoryWorkspaceView{}, err
-	}
-	refByAllItemID := map[string]int{}
-	for index, item := range doc.AllView.Items {
-		refByAllItemID[allViewItemID(item.CategoryID, item.ItemID)] = index
-	}
-	updated := map[string]bool{}
-	for _, patch := range payload.Items {
-		if normalizeDesktopEntryKind(patch.Kind) != "item" {
-			return categoryWorkspaceView{}, errors.New("all view only supports item desktop layouts")
-		}
-		id := strings.TrimSpace(patch.ID)
-		index, ok := refByAllItemID[id]
-		if !ok {
-			return categoryWorkspaceView{}, fmt.Errorf("all view desktop entry not found: item:%s", id)
-		}
-		layout := normalizeGridLayout(patch.Layout)
-		doc.AllView.Items[index].Layout = &layout
-		updated[id] = true
-	}
-	for _, patch := range payload.Items {
-		if !updated[strings.TrimSpace(patch.ID)] {
-			return categoryWorkspaceView{}, fmt.Errorf("all view desktop entry not found: item:%s", strings.TrimSpace(patch.ID))
-		}
-	}
-	if err := svc.writeCollections(doc); err != nil {
-		return categoryWorkspaceView{}, err
-	}
-	return svc.readWorkspaceView("all")
 }
 
 func applyDesktopLayouts(doc collectionsDoc, payload desktopLayoutSavePayload) (collectionsDoc, error) {
@@ -2205,7 +2067,7 @@ func (svc *service) saveAllViewDesktopIconLayout(iconLayout desktopIconLayout) (
 }
 
 func (svc *service) addCollectionGroup(categoryID string, payload collectionGroup) (categoryWorkspaceView, error) {
-	return svc.updateWorkspace(categoryID, func(workspace *categoryWorkspace) error {
+	return svc.updateViewWorkspace(categoryID, func(workspace *categoryWorkspace) error {
 		group, err := normalizeGroup(payload, true)
 		if err != nil {
 			return err
@@ -2219,7 +2081,7 @@ func (svc *service) addCollectionGroup(categoryID string, payload collectionGrou
 }
 
 func (svc *service) updateCollectionGroup(categoryID string, payload collectionGroup) (categoryWorkspaceView, error) {
-	return svc.updateWorkspace(categoryID, func(workspace *categoryWorkspace) error {
+	return svc.updateViewWorkspace(categoryID, func(workspace *categoryWorkspace) error {
 		group, err := normalizeGroup(payload, false)
 		if err != nil {
 			return err
@@ -2235,7 +2097,7 @@ func (svc *service) updateCollectionGroup(categoryID string, payload collectionG
 }
 
 func (svc *service) saveCollectionGroupOrder(categoryID string, rawOrder []string) (categoryWorkspaceView, error) {
-	return svc.updateWorkspace(categoryID, func(workspace *categoryWorkspace) error {
+	return svc.updateViewWorkspace(categoryID, func(workspace *categoryWorkspace) error {
 		ordered, err := orderedGroupsByID(workspace.Groups, rawOrder)
 		if err != nil {
 			return err
@@ -2246,7 +2108,10 @@ func (svc *service) saveCollectionGroupOrder(categoryID string, rawOrder []strin
 }
 
 func (svc *service) removeCollectionGroup(categoryID string, id string) (categoryWorkspaceView, error) {
-	return svc.updateWorkspace(categoryID, func(workspace *categoryWorkspace) error {
+	return svc.updateViewWorkspace(categoryID, func(workspace *categoryWorkspace) error {
+		if workspace.ID == "all" {
+			mergeDuplicateReferences(workspace, id)
+		}
 		return removeGroupFromWorkspace(workspace, id)
 	})
 }
@@ -2501,10 +2366,14 @@ func defaultCategoryWorkspace(id string) categoryWorkspace {
 }
 
 func defaultAllCategoryView() allCategoryView {
-	return allCategoryView{Items: []allViewItemReference{}, Desktop: desktopState{IconLayout: defaultDesktopIconLayout()}}
+	return allCategoryView{Groups: defaultAllGroups(), Items: []allViewItemReference{}, Desktop: desktopState{IconLayout: defaultDesktopIconLayout()}}
 }
 
 func decodeCurrentCollectionsDoc(payload []byte) (collectionsDoc, error) {
+	return decodeVersionedCollectionsDoc(payload, dataVersion)
+}
+
+func decodeVersionedCollectionsDoc(payload []byte, version int) (collectionsDoc, error) {
 	if len(bytes.TrimSpace(payload)) == 0 {
 		return collectionsDoc{}, errors.New("collections data file is empty")
 	}
@@ -2521,8 +2390,8 @@ func decodeCurrentCollectionsDoc(payload []byte) (collectionsDoc, error) {
 	if input.DataVersion == nil {
 		return collectionsDoc{}, errors.New("collections data dataVersion is required")
 	}
-	if *input.DataVersion != dataVersion {
-		return collectionsDoc{}, fmt.Errorf("collections dataVersion %d is not supported; expected %d after migrations", *input.DataVersion, dataVersion)
+	if *input.DataVersion != version {
+		return collectionsDoc{}, fmt.Errorf("collections dataVersion %d is not supported; expected %d after migrations", *input.DataVersion, version)
 	}
 	if input.ActiveCategoryID == nil {
 		return collectionsDoc{}, errors.New("collections data activeCategoryId is required")
@@ -2547,7 +2416,7 @@ func decodeCurrentCollectionsDoc(payload []byte) (collectionsDoc, error) {
 		}
 		categories = append(categories, workspace)
 	}
-	allView, err := decodeAllCategoryView(*input.AllView)
+	allView, err := decodeAllCategoryView(*input.AllView, version)
 	if err != nil {
 		return collectionsDoc{}, err
 	}
@@ -2582,7 +2451,7 @@ func decodeUIState(input foldersUIStateInput) (foldersUIState, error) {
 	return foldersUIState{ActiveCategoryID: *input.ActiveCategoryID, GroupIDByCategory: *input.GroupIDByCategory}, nil
 }
 
-func decodeAllCategoryView(input allCategoryViewInput) (allCategoryView, error) {
+func decodeAllCategoryView(input allCategoryViewInput, version int) (allCategoryView, error) {
 	if input.Items == nil {
 		return allCategoryView{}, errors.New("collections data allView.items is required")
 	}
@@ -2600,11 +2469,20 @@ func decodeAllCategoryView(input allCategoryViewInput) (allCategoryView, error) 
 	if err != nil {
 		return allCategoryView{}, err
 	}
-	items := make([]allViewItemReference, 0, len(*input.Items))
-	for _, raw := range *input.Items {
-		items = append(items, allViewItemReference(raw))
+	items := *input.Items
+	var groups []collectionGroup
+	if version < 10 {
+		groups = defaultAllGroups()
+		for i := range items {
+			items[i].GroupID = defaultGroupID
+		}
+	} else {
+		if input.Groups == nil {
+			return allCategoryView{}, errors.New("collections data allView.groups is required")
+		}
+		groups = *input.Groups
 	}
-	return allCategoryView{Items: items, Desktop: desktop}, nil
+	return allCategoryView{Groups: groups, Items: items, Desktop: desktop}, nil
 }
 
 func decodeCategoryWorkspace(input categoryWorkspaceInput) (categoryWorkspace, error) {
@@ -2701,8 +2579,8 @@ func normalizeCollectionsDocWithOrder(doc collectionsDoc, categoryOrder []string
 		}
 	}
 	uiState := defaultUIState(categories)
-	if version >= dataVersion {
-		uiState, err = normalizeUIState(doc.UIState, categories)
+	if version >= 9 {
+		uiState, err = normalizeUIState(doc.UIState, categories, allView.Groups)
 		if err != nil {
 			return collectionsDoc{}, err
 		}
@@ -2728,63 +2606,15 @@ func normalizeCollectionsDocWithOrder(doc collectionsDoc, categoryOrder []string
 	return normalized, nil
 }
 
-func normalizeAllCategoryView(raw allCategoryView, categories []categoryWorkspace) (allCategoryView, error) {
-	itemByRef := sourceItemByAllViewRef(categories)
-	items := make([]allViewItemReference, 0, len(raw.Items))
-	seen := map[string]bool{}
-	for index, item := range raw.Items {
-		categoryID := normalizeCategoryID(item.CategoryID)
-		itemID := strings.TrimSpace(item.ItemID)
-		key := allViewRefKey(categoryID, itemID)
-		if categoryID == "" || itemID == "" {
-			return allCategoryView{}, fmt.Errorf("allView.items[%d]: categoryId and itemId are required", index)
-		}
-		if seen[key] {
-			return allCategoryView{}, fmt.Errorf("allView.items[%d]: duplicate source item: %s", index, key)
-		}
-		if _, ok := itemByRef[key]; !ok {
-			return allCategoryView{}, fmt.Errorf("allView.items[%d]: source item not found: %s", index, key)
-		}
-		if item.PageOrder < 0 {
-			return allCategoryView{}, fmt.Errorf("allView.items[%d]: pageOrder must be non-negative", index)
-		}
-		var layout *folderGridLayout
-		if item.Layout != nil {
-			normalizedLayout, err := validateGridLayout(*item.Layout)
-			if err != nil {
-				return allCategoryView{}, fmt.Errorf("allView.items[%d]: %w", index, err)
-			}
-			layout = &normalizedLayout
-		}
-		items = append(items, allViewItemReference{CategoryID: categoryID, ItemID: itemID, PageOrder: item.PageOrder, Layout: layout})
-		seen[key] = true
-	}
-	desktop, err := normalizeDesktopState(raw.Desktop)
-	if err != nil {
-		return allCategoryView{}, fmt.Errorf("allView.desktop: %w", err)
-	}
-	return allCategoryView{Items: items, Desktop: desktop}, nil
-}
-
 func normalizeCategoryWorkspace(raw categoryWorkspace) (categoryWorkspace, error) {
 	categoryID := normalizeCategoryID(raw.ID)
 	if categoryID == "" {
 		return categoryWorkspace{}, errors.New("valid category id is required")
 	}
-	groups := make([]collectionGroup, 0, len(raw.Groups))
-	seen := map[string]bool{}
-	for i, group := range raw.Groups {
-		normalized, err := normalizeGroup(group, false)
-		if err != nil {
-			return categoryWorkspace{}, fmt.Errorf("groups[%d]: %w", i, err)
-		}
-		if seen[normalized.ID] {
-			return categoryWorkspace{}, fmt.Errorf("duplicate group id: %s", normalized.ID)
-		}
-		groups = append(groups, normalized)
-		seen[normalized.ID] = true
+	groups, err := normalizeGroups(raw.Groups)
+	if err != nil {
+		return categoryWorkspace{}, err
 	}
-
 	containers := make([]desktopContainer, 0, len(raw.Containers))
 	containerIDs := map[string]bool{}
 	containerGroupByID := map[string]string{}
@@ -2831,6 +2661,24 @@ func normalizeCategoryWorkspace(raw categoryWorkspace) (categoryWorkspace, error
 		return categoryWorkspace{}, err
 	}
 	return categoryWorkspace{ID: categoryID, Groups: groups, Items: items, Containers: containers, Desktop: desktop}, nil
+}
+
+func normalizeGroups(raw []collectionGroup) ([]collectionGroup, error) {
+	groups := make([]collectionGroup, 0, len(raw))
+	seen := map[string]bool{}
+	for i, group := range raw {
+		normalized, err := normalizeGroup(group, false)
+		if err != nil {
+			return nil, fmt.Errorf("groups[%d]: %w", i, err)
+		}
+		if seen[normalized.ID] {
+			return nil, fmt.Errorf("duplicate group id: %s", normalized.ID)
+		}
+		groups = append(groups, normalized)
+		seen[normalized.ID] = true
+	}
+
+	return groups, nil
 }
 
 func normalizeGroup(raw collectionGroup, allowGeneratedID bool) (collectionGroup, error) {
@@ -3592,6 +3440,10 @@ func writeReady(port int) {
 }
 
 func writeJSON(path string, value any) error {
+	return writeJSONMode(path, value, 0o644)
+}
+
+func writeJSONMode(path string, value any, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -3600,7 +3452,7 @@ func writeJSON(path string, value any) error {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(bytes, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(tmp, append(bytes, '\n'), mode); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)

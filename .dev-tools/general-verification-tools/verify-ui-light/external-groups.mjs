@@ -27,7 +27,7 @@ async function enableAndCreateGroup(page, { port, fixture, group }) {
   await button('完成').click()
   await dialog.waitFor({ state: 'hidden' })
   await page.locator('button[aria-label="全部"]').click()
-  const select = page.locator('[aria-labelledby="folders-group-filter-label"]')
+  const select = page.getByRole('combobox', { name: '分组', exact: true })
   await select.filter({ hasText: '全部' }).waitFor()
   await button('编辑分组').click()
   await dialog.getByRole('button', { name: '新建', exact: true }).click()
@@ -40,7 +40,7 @@ async function enableAndCreateGroup(page, { port, fixture, group }) {
 }
 
 async function verifyLiveIconAndSelection(page, { group, name }) {
-  const select = page.locator('[aria-labelledby="folders-group-filter-label"]')
+  const select = page.getByRole('combobox', { name: '分组', exact: true })
   const icon = page.locator(`[aria-label="打开：${name}"]`).first()
   await icon.waitFor()
   await select.click()
@@ -63,7 +63,7 @@ async function verifyLiveIconAndSelection(page, { group, name }) {
 
 async function verifyRestoredAndDisable(page, { group, name, port }) {
   await page.locator('button[aria-label="全部"][aria-pressed="true"]').waitFor()
-  await page.locator('[aria-labelledby="folders-group-filter-label"]').filter({ hasText: group }).waitFor()
+  await page.getByRole('combobox', { name: '分组', exact: true }).filter({ hasText: group }).waitFor()
   await page.locator(`[aria-label="打开：${name}"]`).first().waitFor()
   await page.getByRole('button', { name: '设置', exact: true }).click()
   const dialog = page.getByRole('dialog')
@@ -92,7 +92,7 @@ function leaseCLI(repo, tempDir, port, fixture) {
 
 export function verifyExternalGroups({ driver, repo, tempDir, port, steps, reload }) {
   const fixture = randomUUID()
-  const group = '全部分组-联调'
+  const group = '混合收藏-联调'
   const name = '联调网址-01'
   const cli = leaseCLI(repo, tempDir, port, fixture)
   driver.step(enableAndCreateGroup, { port, fixture, group })

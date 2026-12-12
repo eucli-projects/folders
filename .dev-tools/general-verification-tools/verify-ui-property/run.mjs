@@ -457,7 +457,7 @@ const HEALTH_STATE_EXPRESSION = `() => {
   const group = document.querySelector('[aria-label="收藏类别"]')
   const search = document.querySelector('input[placeholder="按名称或路径搜索"]')
   const pressed = group ? Array.from(group.querySelectorAll('button[aria-pressed="true"]')) : []
-  const blockingAlert = Array.from(document.querySelectorAll('.MuiAlert-root')).find(element => /MuiAlert-(standard|filled)(Error|Warning)/.test(element.className))
+  const blockingAlert = document.querySelector('[data-toast][role="alert"], [data-toast] [role="alert"], .MuiAlert-standardError, .MuiAlert-standardWarning, .MuiAlert-filledError, .MuiAlert-filledWarning')
   const chips = Array.from(document.querySelectorAll('.MuiChip-root')).map(element => (element.textContent || '').trim())
   return {
     groupMounted: Boolean(group),
@@ -466,7 +466,7 @@ const HEALTH_STATE_EXPRESSION = `() => {
     searchVisible: visible(search),
     activeCount: pressed.length,
     activeLabel: pressed[0] ? (pressed[0].getAttribute('aria-label') || '') : '',
-    starting: chips.includes('启动中') || chips.includes('需处理') || chips.includes('数据异常'),
+    starting: document.querySelector('main')?.dataset.phase !== 'ready' || chips.includes('启动中') || chips.includes('需处理') || chips.includes('数据异常'),
     blockingAlert: blockingAlert ? (blockingAlert.textContent || '').trim() : '',
     readyState: document.readyState,
     href: location.href,

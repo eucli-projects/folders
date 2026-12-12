@@ -16,7 +16,13 @@ async function enableAndCreateGroup(page, { port, fixture, group }) {
   const save = button('保存外部控制设置')
   if (await save.isEnabled()) throw new Error('空 Key 不应允许保存')
   await button('生成 Key').click()
-  await dialog.getByText('新 Key 保存后生效', { exact: false }).waitFor()
+  const toast = page.locator('[data-toast="settings"]')
+  await toast.getByText('新 Key 保存后生效', { exact: false }).waitFor()
+  const aboveDialog = await toast.evaluate(el => {
+    const modal = document.querySelector('[role="dialog"]').closest('.MuiModal-root')
+    return !el.closest('main') && Number(getComputedStyle(el.parentElement).zIndex) > Number(getComputedStyle(modal).zIndex)
+  })
+  if (!aboveDialog) throw new Error('设置提示未浮在弹窗上方')
   if (await key.getAttribute('type') !== 'password' || !(await key.evaluate(input => input.value.length >= 16))) {
     throw new Error('新 Key 未正确生成或未保持隐藏')
   }
@@ -70,7 +76,7 @@ async function verifyRestoredAndDisable(page, { group, name, port }) {
   await dialog.getByText(`运行中 · 127.0.0.1:${port}`, { exact: true }).waitFor()
   await dialog.getByLabel('启用外部控制').uncheck()
   await dialog.getByRole('button', { name: '保存外部控制设置', exact: true }).click()
-  await dialog.getByText('外部控制已关闭。', { exact: true }).waitFor()
+  await page.locator('[data-toast="settings"]').getByText('外部控制已关闭。', { exact: true }).waitFor()
   await dialog.getByRole('button', { name: '完成', exact: true }).click()
   await dialog.waitFor({ state: 'hidden' })
 }

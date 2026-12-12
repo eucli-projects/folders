@@ -486,12 +486,12 @@ const READY_STATE_EXPRESSION = `() => {
   const search = document.querySelector('input[placeholder="按名称或路径搜索"]')
   const settings = Array.from(document.querySelectorAll('button')).find(element => (element.textContent || '').trim() === '设置')
   const statusChips = Array.from(document.querySelectorAll('.MuiChip-root')).map(element => (element.textContent || '').trim())
-  const blockingAlert = Array.from(document.querySelectorAll('.MuiAlert-root')).find(element => /MuiAlert-(standard|filled)(Error|Warning)/.test(element.className))
+  const blockingAlert = document.querySelector('[data-toast][role="alert"], [data-toast] [role="alert"], .MuiAlert-standardError, .MuiAlert-standardWarning, .MuiAlert-filledError, .MuiAlert-filledWarning')
   return {
     groupVisible: visible(group),
     searchVisible: visible(search),
     settingsVisible: visible(settings),
-    starting: statusChips.includes('启动中') || statusChips.includes('需处理') || statusChips.includes('数据异常'),
+    starting: document.querySelector('main')?.dataset.phase !== 'ready' || statusChips.includes('启动中') || statusChips.includes('需处理') || statusChips.includes('数据异常'),
     blockingAlert: blockingAlert ? (blockingAlert.textContent || '').trim() : '',
     url: location.href,
   }

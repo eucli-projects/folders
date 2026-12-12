@@ -42,7 +42,7 @@ node .dev-tools/general-verification-tools/verify-ui-property/run.mjs
 每一步交互完成后立即校验，任一条件失守即判定该步失败：
 
 1. 页面未捕获异常、`unhandledrejection` 与 `console.error` 均为 0；
-2. `aria-label="收藏类别"` 切换组与搜索框始终健康挂载且可见，切换组内有且仅有一个 `aria-pressed="true"` 的激活类别，页面无 `MuiAlert` 错误或警告横幅；
+2. `aria-label="收藏类别"` 切换组与搜索框始终健康挂载且可见，切换组内有且仅有一个 `aria-pressed="true"` 的激活类别，页面无错误或警告 Toast、异常横幅；
 3. 页面处于就绪状态：`readyState` 为 `complete`，且不出现“启动中”“需处理”“数据异常”状态；
 4. `reload_page` 后页面恢复就绪、异常监听重新安装且异常计数归零。
 

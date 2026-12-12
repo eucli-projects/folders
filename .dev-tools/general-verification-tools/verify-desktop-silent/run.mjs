@@ -24,6 +24,7 @@ const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..', '..')
 const MANIFEST_REL = 'launch/eucli-inst-desktop.toml'
 const REPORT_FILE = 'verify-desktop-silent.report.json'
 const SCREENSHOT_FILE = 'desktop-silent-verified.png'
+const POISON_WEBVIEW2_DIR_NAME = 'poison-webview2-env'
 const INNER_MARKER = 'verify-desktop-silent: inner-ok'
 const APP_DIR_CANDIDATES = ['dist-app/v5-windows/package', 'dist-app/v5-windows-dev/package']
 const EXECUTABLE_NAME = process.platform === 'win32' ? 'folders.exe' : 'folders'
@@ -742,17 +743,26 @@ async function assertSilentHiddenWindow(leaseTempDir) {
 
 const WEBVIEW2_PROCESS_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
-  "$leaseData = [Environment]::GetEnvironmentVariable('FOLDERS_VERIFY_LEASE_DATA')",
-  '$items = @(Get-CimInstance Win32_Process -Filter "Name = \'msedgewebview2.exe\'" | Where-Object {',
-  '  $_.CommandLine -and $_.CommandLine.IndexOf($leaseData, [System.StringComparison]::OrdinalIgnoreCase) -ge 0',
+  "$expectedDir = [Environment]::GetEnvironmentVariable('FOLDERS_VERIFY_WEBVIEW2_DIR')",
+  "$poisonDir = [Environment]::GetEnvironmentVariable('FOLDERS_VERIFY_POISON_WEBVIEW2_DIR')",
+  '$all = @(Get-CimInstance Win32_Process -Filter "Name = \'msedgewebview2.exe\'")',
+  '$items = @($all | Where-Object {',
+  '  $_.CommandLine -and $_.CommandLine.IndexOf($expectedDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0',
   '} | ForEach-Object { [pscustomobject]@{ pid = $_.ProcessId; commandLine = $_.CommandLine } })',
-  '[pscustomobject]@{ count = $items.Count; processes = $items } | ConvertTo-Json -Depth 4 -Compress',
+  '$poison = @($all | Where-Object {',
+  '  $_.CommandLine -and $_.CommandLine.IndexOf($poisonDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0',
+  '} | ForEach-Object { [pscustomobject]@{ pid = $_.ProcessId; commandLine = $_.CommandLine } })',
+  '[pscustomobject]@{ count = $items.Count; processes = $items; poisonCount = $poison.Count; poisonProcesses = $poison } | ConvertTo-Json -Depth 4 -Compress',
 ].join('\n')
 
-function queryWebView2Processes(leaseDataDir) {
+function queryWebView2Processes(expectedWebView2Dir, poisonWebView2Dir) {
   const result = runSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WEBVIEW2_PROCESS_SCRIPT], {
     cwd: REPO_ROOT,
-    env: { ...process.env, FOLDERS_VERIFY_LEASE_DATA: leaseDataDir },
+    env: {
+      ...process.env,
+      FOLDERS_VERIFY_WEBVIEW2_DIR: expectedWebView2Dir,
+      FOLDERS_VERIFY_POISON_WEBVIEW2_DIR: poisonWebView2Dir,
+    },
   })
   if (result.status !== 0) {
     throw new ToolError(`WebView2 进程查询失败（退出码 ${result.status}）：\n${truncate(result.stderr)}`)
@@ -763,16 +773,43 @@ function queryWebView2Processes(leaseDataDir) {
   } catch (error) {
     throw new ToolError(`WebView2 进程查询输出不是合法 JSON：${errorText(error)}\n${truncate(result.stdout)}`)
   }
-  return { count: Number(payload?.count || 0), processes: toArray(payload?.processes) }
+  return {
+    count: Number(payload?.count || 0),
+    processes: toArray(payload?.processes),
+    poisonCount: Number(payload?.poisonCount || 0),
+    poisonProcesses: toArray(payload?.poisonProcesses),
+  }
 }
 
-async function assertWebView2Isolation(leaseDataDir) {
-  const summary = await waitFor('WebView2 进程指向租约数据目录', () => {
-    const current = queryWebView2Processes(leaseDataDir)
-    return current.count > 0 ? current : false
+async function assertWebView2Isolation(leaseDataDir, leaseTempDir) {
+  const expectedWebView2Dir = path.join(leaseDataDir, 'webview2')
+  const poisonWebView2Dir = path.join(leaseTempDir, POISON_WEBVIEW2_DIR_NAME)
+  const summary = await waitFor('WebView2 进程指向租约 webview2 数据目录', () => {
+    const current = queryWebView2Processes(expectedWebView2Dir, poisonWebView2Dir)
+    return current.count > 0 || current.poisonCount > 0 ? current : false
   }, STEP_TIMEOUT_MS)
-  log(`WebView2 隔离确认：${summary.count} 个 msedgewebview2.exe 进程命令行指向租约数据目录`)
-  return summary
+  if (summary.poisonCount > 0) {
+    throw new ToolError(
+      `检测到 ${summary.poisonCount} 个 msedgewebview2.exe 进程被毒化环境变量劫持到 ${poisonWebView2Dir}：\n` +
+      truncate(JSON.stringify(summary.poisonProcesses, null, 2))
+    )
+  }
+  if (summary.count <= 0) {
+    throw new ToolError(`未检测到指向 ${expectedWebView2Dir} 的 msedgewebview2.exe 进程`)
+  }
+  if (!fs.existsSync(expectedWebView2Dir)) {
+    throw new ToolError(`预期的 WebView2 数据目录未创建：${expectedWebView2Dir}`)
+  }
+  if (fs.existsSync(poisonWebView2Dir)) {
+    throw new ToolError(`检测到毒化目录被创建（WEBVIEW2_USER_DATA_FOLDER 未被隔离）：${poisonWebView2Dir}`)
+  }
+  log(`WebView2 隔离确认：${summary.count} 个 msedgewebview2.exe 进程指向 ${expectedWebView2Dir}，毒化目录未被创建`)
+  return {
+    ...summary,
+    expectedWebView2Dir,
+    poisonWebView2Dir,
+    poisonDirCreated: false,
+  }
 }
 
 async function attachBrowser(cdpPort, evidenceDir, leaseId) {
@@ -885,7 +922,7 @@ async function runInner() {
     report.steps.push('main-ui-ready')
     log('真机主界面就绪')
 
-    report.webview2 = await assertWebView2Isolation(leaseDataDir)
+    report.webview2 = await assertWebView2Isolation(leaseDataDir, leaseTempDir)
     report.steps.push('webview2-isolation-verified')
 
     Object.assign(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '异常收集器')))

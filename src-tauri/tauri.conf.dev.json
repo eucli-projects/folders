@@ -12,6 +12,8 @@
   "app": {
     "windows": [
       {
+        "label": "main",
+        "create": false,
         "title": "收藏集 Dev",
         "width": 920,
         "height": 620,

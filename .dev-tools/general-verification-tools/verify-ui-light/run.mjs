@@ -11,6 +11,7 @@
 // 所有等待都是带上限超时的条件轮询，绝不盲目 sleep；finally 必关闭无头浏览器。
 
 import { verifyExternalGroups } from './external-groups.mjs'
+import { customAndRefresh, pasteURLs } from './metadata.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -610,7 +611,9 @@ async function runInner() {
     report.steps.push('persistence-verified')
     log('刷新后分组依然存在并可选中')
 
+    const website = `http://127.0.0.1:${requireEnv('EUCLI_INST_PORT_WEBSITE')}`
     verifyExternalGroups({
+      website,
       driver, repo: REPO_ROOT, steps: report.steps,
       tempDir: requireDirectoryEnv('EUCLI_INST_TEMP_DIR'),
       port: requireEnv('EUCLI_INST_PORT_EXTERNAL'),
@@ -622,6 +625,12 @@ async function runInner() {
     })
     mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '全部分组异常收集器')))
     log('设置、真实 CLI、实时刷新、全部分组及重载恢复通过')
+    driver.step(pasteURLs, { base: website })
+    report.steps.push('metadata-paste-burst', 'metadata-partial-recovery')
+    driver.step(customAndRefresh, { base: website })
+    report.steps.push('metadata-favicon-first', 'metadata-manual-avatar', 'metadata-selective-refresh')
+    mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '网页信息异常收集器')))
+    log('网址连续粘贴、部分失败补全、标签图标优先、手选头像和单项重取通过')
     report.screenshotBytes = driver.screenshot(SCREENSHOT_FILE)
 
     if (report.consoleErrors.length || report.pageErrors.length || report.rejections.length) {

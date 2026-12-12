@@ -910,10 +910,13 @@ func TestWebIconDiscoveryReturnsImportantLogoAndAvatarCandidates(t *testing.T) {
 		case "/":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			fmt.Fprintf(w, `<html><body><header><img class="site-logo" alt="Example Logo" src="/brand-logo.svg">%s</header><main><img class="channel-avatar" alt="Creator Avatar" srcset="/avatar-small.png 64w, /avatar-large.png 128w"></main></body></html>`, inlineSVG)
+		case "/favicon.ico":
+			w.Header().Set("Content-Type", "image/svg+xml")
+			_, _ = w.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle r="10"/></svg>`))
 		case "/brand-logo.svg":
 			w.Header().Set("Content-Type", "image/svg+xml")
 			_, _ = w.Write(logoSVG)
-		case "/avatar-small.png", "/avatar-large.png", "/favicon.ico":
+		case "/avatar-small.png", "/avatar-large.png":
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(png)
 		default:
@@ -925,6 +928,9 @@ func TestWebIconDiscoveryReturnsImportantLogoAndAvatarCandidates(t *testing.T) {
 	result, err := discoverWebIcons(server.URL)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(result.Candidates) == 0 || result.Candidates[0].Source != "conventional" {
+		t.Fatal("root favicon must precede logos and avatars")
 	}
 	sources := map[string]bool{}
 	for _, candidate := range result.Candidates {

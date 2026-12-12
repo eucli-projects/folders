@@ -74,6 +74,7 @@ export type DesktopAssetKind = 'icon' | 'wallpaper'
 export type DesktopAsset = { id: string; kind: DesktopAssetKind }
 
 export type WebIconCandidate = {
+  automatic: boolean
   id: string
   label: string
   source: string
@@ -173,7 +174,7 @@ export type DirectClient = {
 
 export type Phase = 'starting' | 'ready' | 'data-error' | 'failed'
 
-export type IconAppearanceCandidate = { id: string; label: string; icon?: DesktopIcon; dataUrl?: string }
+export type IconAppearanceCandidate = { automatic?: boolean; id: string; label: string; icon?: DesktopIcon; dataUrl?: string }
 
 export type IconAppearanceState = {
   draftIcon: DesktopIcon | null

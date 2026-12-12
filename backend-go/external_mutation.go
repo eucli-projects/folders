@@ -67,7 +67,8 @@ func (svc *service) externalMutation(doc collectionsDoc, path string, a control.
 		}
 		item.UpdatedAtMS = 0
 		item.UpdatedAt = ""
-		view, err = svc.updateItem(category, item)
+		_, nameSet := a["name"]
+		view, err = svc.saveItemEdit(category, item, nameSet, false)
 	case "item/remove", "all-view/remove":
 		view, err = svc.removeItem(category, id)
 	case "item/move":

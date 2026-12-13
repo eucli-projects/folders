@@ -7,6 +7,7 @@ var guides = map[string]string{
   collection   收藏录入、筛选、排序和搜索
   group        分组顺序、全部视图与整组复制
   container    收纳夹、成员与跨组操作
+  layout       坐标定位、位置交换、留白保留与快照导入导出
   changes      受保护的更新、--force 与自动化`,
 	"guide/concept": `Folders 管理数据，CLI 只连接运行中的 Folders。退出 Folders 后 CLI 不会拉起后台。
 命令只管理收藏记录。移除记录不删除原始文件，也不能执行任何本机目标。
@@ -29,6 +30,13 @@ help、guide、version 和连接配置都可离线使用。`,
 	"guide/container": `全部、文件夹、网址和文件四个视图均支持收纳夹。container add -c all -g 资源 -n 教程。
 container put/extract 支持逗号分隔的 --item 批量移入/移出；container move/copy 可将收纳夹及全部成员整夹移动或复制到目标组。
 container list/get 可省略 -c 跨分类定位，名称唯一时直接传名称即可；remove 解散收纳夹并保留收藏。`,
+	"guide/layout": `全部 4 个视图（folder、url、file、all）、桌面收纳夹及夹内成员均支持 X/Y 坐标（范围 0..2000，留空即自动排列）。
+单个定位：layout set -c url -g 资源 -i <ID> -x 3 -y 1 -f；夹内成员可加 -k <收纳夹> 或直接传成员 ID。
+批量定位：layout set -c url -g 资源 --items "id1=0:0,container:c1=2:0,id2=4:1" -f（支持 JSON 数组及 --file <路径|->，全批原子生效，未提及的图标保持原位）。
+冲突与交换：默认 --on-conflict error 检测占位并原子拒绝；--on-conflict swap 与占位对象互换；也可用 layout swap -c url -g 资源 --a <ID1> --b <ID2> -f。
+坐标查询：layout get -c url -g 资源 查看整组坐标；加 -x 2 -y 1 查询指定位置是否被占用；传 -i <ID> 查看单个对象坐标。
+快照管理：layout export [-c 分类] [-g 分组] [-k 收纳夹|none] [-o layout.json]；layout import --file layout.json -f 导入坐标；layout restore --file layout.json -f 恢复坐标、空位与顺序。
+布局保留：all-view copy-group 默认保留源组桌面与夹内坐标及留白（--keep-layout false 可关闭）；item/container/all-view 的 move/copy/add 支持 --keep-layout 或 -x/-y。`,
 	"guide/changes": `查询或写入成功时返回 64 位 version。修改、移除、重排和移动需提交 --expected-version（支持完整值或 8 位以上前缀），版本不符返回 409。
 人工交互或单步脚本确认直接覆盖最新状态时，可改用 -f / --force 自动获取当前版本（不能与 --expected-version 同时使用）。
 --json（-j）成功写 stdout，失败写 stderr。检查退出码、ok、operation、id、data、version 和 error。`,

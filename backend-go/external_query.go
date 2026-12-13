@@ -29,9 +29,15 @@ func externalWorkspace(doc collectionsDoc, category string) (categoryWorkspace, 
 	return ws, err
 }
 
-func externalQuery(doc collectionsDoc, path string, a control.Args) (any, error) {
+func externalQuery(doc collectionsDoc, path, version string, a control.Args) (any, error) {
 	if path == "category/list" {
 		return doc.CategoryOrder, nil
+	}
+	if path == "layout/get" {
+		return queryLayoutGet(doc, a)
+	}
+	if path == "layout/export" {
+		return queryLayoutExport(doc, version, a)
 	}
 	category := a["category"]
 	if path == "all-view/list" {

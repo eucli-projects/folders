@@ -186,3 +186,94 @@ func TestShortFlagsTerminatorForceAndHumanOutput(t *testing.T) {
 		t.Fatalf("bad copy-group output: %s", cgOut)
 	}
 }
+
+func TestLayoutCLIFlagsExportImportAndRendering(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "settings.json")
+	exportFile := filepath.Join(t.TempDir(), "snapshot.json")
+	key := strings.Repeat("l", 32)
+	var seenSetArgs, seenMoveArgs, seenImportArgs control.Args
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/category/list":
+			_ = json.NewEncoder(w).Encode(control.Reply{OK: true, Operation: "category/list", Version: "1122334455667788", Data: []string{"all", "url", "file", "folder"}})
+		case "/api/v1/layout/get":
+			_ = json.NewEncoder(w).Encode(control.Reply{OK: true, Operation: "layout/get", Category: "url", Version: "1122334455667788", Data: map[string]any{
+				"categoryId": "url", "groupId": "g1", "groupName": "资源", "x": 2, "y": 1, "occupied": true,
+				"entry": map[string]any{"categoryId": "url", "groupId": "g1", "groupName": "资源", "kind": "item", "id": "it1", "name": "手册", "layout": map[string]any{"x": 2, "y": 1}, "pageOrder": 0},
+			}})
+		case "/api/v1/layout/set":
+			_ = json.NewDecoder(r.Body).Decode(&seenSetArgs)
+			_ = json.NewEncoder(w).Encode(control.Reply{OK: true, Operation: "layout/set", Category: "url", ID: "it1", Version: "2233445566778899", Data: map[string]any{
+				"status": "saved", "count": 1, "swapped": 1,
+				"entries": []map[string]any{{"categoryId": "url", "groupId": "g1", "kind": "item", "id": "it1", "name": "手册", "layout": map[string]any{"x": 3, "y": 1}, "pageOrder": 0}},
+			}})
+		case "/api/v1/layout/export":
+			_ = json.NewEncoder(w).Encode(control.Reply{OK: true, Operation: "layout/export", Category: "url", Version: "2233445566778899", Data: map[string]any{
+				"format": "folders-layout", "schemaVersion": 1, "exportedAt": "2026-12-13T00:00:00Z",
+				"entries": []map[string]any{{"categoryId": "url", "groupId": "g1", "kind": "item", "id": "it1", "name": "手册", "layout": map[string]any{"x": 3, "y": 1}, "pageOrder": 0}},
+			}})
+		case "/api/v1/layout/import":
+			_ = json.NewDecoder(r.Body).Decode(&seenImportArgs)
+			_ = json.NewEncoder(w).Encode(control.Reply{OK: true, Operation: "layout/import", Version: "3344556677889900", Data: map[string]any{
+				"status": "saved", "count": 1, "applied": 1, "swapped": 0, "skipped": 0,
+				"entries": []map[string]any{{"categoryId": "url", "groupId": "g1", "kind": "item", "id": "it1", "name": "手册", "layout": map[string]any{"x": 3, "y": 1}, "pageOrder": 0}},
+			}})
+		case "/api/v1/item/move":
+			_ = json.NewDecoder(r.Body).Decode(&seenMoveArgs)
+			_ = json.NewEncoder(w).Encode(control.Reply{OK: true, Operation: "item/move", Category: "url", ID: "it1", Version: "4455667788990011", Data: map[string]any{"status": "saved"}})
+		default:
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	port := strings.TrimPrefix(server.URL, "http://127.0.0.1:")
+	base := []string{"--config", configPath, "--port", port, "--key", key}
+
+	// Help & guide include layout.
+	if out := invoke(t, success, "", "guide", "layout"); !strings.Contains(out, "layout export") {
+		t.Fatalf("unexpected guide layout: %s", out)
+	}
+	if out := invoke(t, success, "", "layout", "--help"); !strings.Contains(out, "layout set") || !strings.Contains(out, "layout restore") {
+		t.Fatalf("unexpected layout help: %s", out)
+	}
+
+	// Negative coordinates fail validation cleanly with usageError.
+	if errOut := invoke(t, usageError, "", append(base, "layout", "set", "-c", "url", "-i", "it1", "-x", "-1", "-y", "0", "-f")...); !strings.Contains(errOut, "越界") {
+		t.Fatalf("expected bounds error, got: %s", errOut)
+	}
+
+	// Coordinate lookup renders occupied state.
+	getOut := invoke(t, success, "", append(base, "layout", "get", "-c", "url", "-g", "资源", "-x", "2", "-y", "1")...)
+	if !strings.Contains(getOut, "状态:已占用") || !strings.Contains(getOut, "坐标:(2,1)") {
+		t.Fatalf("unexpected layout get output: %s", getOut)
+	}
+
+	// Short flags -x/-y + -f auto-version + --on-conflict swap.
+	setOut := invoke(t, success, "", append(base, "layout", "set", "-c", "url", "-i", "it1", "-x", "3", "-y", "1", "--on-conflict", "swap", "-f")...)
+	if seenSetArgs["x"] != "3" || seenSetArgs["y"] != "1" || seenSetArgs["on-conflict"] != "swap" || !strings.Contains(setOut, "交换 1") {
+		t.Fatalf("bad layout set: args=%#v out=%s", seenSetArgs, setOut)
+	}
+
+	// Export -o writes clean JSON snapshot file; import --file feeds it straight back!
+	expOut := invoke(t, success, "", append(base, "layout", "export", "-c", "url", "-o", exportFile)...)
+	if !strings.Contains(expOut, exportFile) {
+		t.Fatalf("export output missing file path: %s", expOut)
+	}
+	rawExport, err := os.ReadFile(exportFile)
+	if err != nil || !strings.Contains(string(rawExport), `"format": "folders-layout"`) {
+		t.Fatalf("bad exported snapshot file: %v %s", err, string(rawExport))
+	}
+	impOut := invoke(t, success, "", append(base, "layout", "import", "--file", exportFile, "-f")...)
+	if !strings.Contains(seenImportArgs["data"], "folders-layout") || !strings.Contains(impOut, "共处理 1 条") {
+		t.Fatalf("import --file failed: args=%#v out=%s", seenImportArgs, impOut)
+	}
+
+	// Standalone --keep-layout boolean shorthand works together with --json.
+	mvOut := invoke(t, success, "", append(base, "item", "move", "-c", "url", "-i", "it1", "-g", "目标", "--keep-layout", "--json", "-f")...)
+	if seenMoveArgs["keep-layout"] != "true" || !json.Valid([]byte(mvOut)) {
+		t.Fatalf("standalone --keep-layout failed: args=%#v out=%s", seenMoveArgs, mvOut)
+	}
+
+	// --output on non-export command rejected.
+	invoke(t, usageError, "", append(base, "layout", "get", "-c", "url", "-o", exportFile)...)
+}

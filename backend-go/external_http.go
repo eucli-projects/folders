@@ -118,7 +118,7 @@ func (svc *service) performExternal(r *http.Request, op control.Operation, a con
 		return fail(500, err)
 	}
 	if op.Mode == control.Read {
-		reply.Data, err = externalQuery(doc, op.Path, a)
+		reply.Data, err = externalQuery(doc, op.Path, reply.Version, a)
 		if err != nil {
 			return fail(400, err)
 		}
@@ -161,6 +161,11 @@ func matchesExpectedVersion(expected, actual string) bool {
 func populateQueryReplyMeta(reply *control.Reply) {
 	switch v := reply.Data.(type) {
 	case externalItemView:
+		if reply.Category == "" {
+			reply.Category = v.CategoryID
+		}
+		reply.ID = v.ID
+	case layoutEntryView:
 		if reply.Category == "" {
 			reply.Category = v.CategoryID
 		}

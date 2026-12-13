@@ -2,9 +2,13 @@
 package command
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 
 	release "fast-window-folders-cli"
@@ -36,7 +40,7 @@ func Run(argv []string, stdin io.Reader, out, stderr io.Writer) int {
 	if !reply.OK {
 		stream = stderr
 	}
-	if err := render(stream, reply, in.json); err != nil {
+	if err := render(stream, reply, in.json, in.outputPath); err != nil {
 		fmt.Fprintln(stderr, err)
 		return environmentError
 	}
@@ -60,6 +64,14 @@ func execute(in invocation, reply control.Reply) (control.Reply, int, error) {
 		}
 		reply.Operation = "help"
 		return done(text)
+	}
+	if in.hasFile {
+		if err := applyFileAlias(&in, path); err != nil {
+			return reply, usageError, err
+		}
+	}
+	if in.outputPath != "" && path != "layout/export" {
+		return reply, usageError, errors.New("--output (-o) 仅支持 layout export")
 	}
 	if path == "version" || path == "guide" || strings.HasPrefix(path, "guide/") {
 		if len(in.args) > 0 {
@@ -146,7 +158,45 @@ func execute(in invocation, reply control.Reply) (control.Reply, int, error) {
 	if !result.OK {
 		return result, operationError, nil
 	}
+	if in.outputPath != "" {
+		if err := writeSnapshotFile(in.outputPath, result.Data); err != nil {
+			return result, environmentError, fmt.Errorf("写入导出文件失败: %w", err)
+		}
+	}
 	return result, success, nil
+}
+
+func applyFileAlias(in *invocation, path string) error {
+	var targetField string
+	switch path {
+	case "layout/import", "layout/restore":
+		targetField = "data"
+	case "layout/set":
+		targetField = "items"
+	default:
+		return errors.New("--file 仅支持 layout set / import / restore，其余字段请使用 --<字段>-file")
+	}
+	if _, exists := in.args[targetField]; exists {
+		return fmt.Errorf("不能同时指定 --file 和 --%s", targetField)
+	}
+	in.args[targetField] = in.fileContent
+	return nil
+}
+
+func writeSnapshotFile(targetPath string, data any) error {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(data); err != nil {
+		return err
+	}
+	if dir := filepath.Dir(targetPath); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(targetPath, buf.Bytes(), 0o600)
 }
 
 func fetchCurrentVersion(cfg config.Connection) (string, error) {

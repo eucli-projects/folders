@@ -28,6 +28,15 @@ folders-cli item search "文档" --json
 
 分组与收纳夹参数均支持直接传 ID 或名称；常用参数提供短写（`-c` 分类、`-g` 分组、`-k` 收纳夹、`-i` ID、`-n` 名称、`-j` JSON、`-f` 自动匹配最新版本），并支持 `--` 结束选项解析及逗号分隔的批量操作。`folders-cli guide` 列出分主题说明，`folders-cli <命令> --help` 查询参数。修改或移除前，可提交查询返回的 `version`（支持完整值或 8 位以上前缀）作为 `--expected-version`，或在人工单步确认覆盖时改用 `-f` / `--force`；版本冲突时重新核对目标。自动化调用可用 `--json`，成功写 stdout，失败写 stderr，退出码见 `--help`。
 
+## 坐标定位与布局管理
+
+`layout` 命令组覆盖全部四个视图（`folder`、`url`、`file`、`all`）、桌面图标、收纳夹及夹内成员的 X/Y 网格坐标（有效范围 `0..2000`）：
+
+- **单个/批量定位**：`layout set -c url -g 资源 -i <ID> -x 3 -y 1 -f`，或 `--items "id1=0:0,container:c1=2:0"` / `--file placements.json` 一次性提交多个目标坐标；整批校验越界、重复与占位，保证原子生效，未指定的图标保持原位。
+- **冲突处理与交换**：默认 `--on-conflict error` 拒绝占位冲突；可传 `--on-conflict swap` 交换位置，或使用 `layout swap -c url -g 资源 --a <ID1> --b <ID2> -f`。
+- **坐标查询与快照**：`layout get` 支持按分组/收纳夹列出、按 `-i` 查单条或按 `-x`/`-y` 查占位；`layout export [-o layout.json]` 导出快照，`layout import --file layout.json -f` 导入指定坐标，`layout restore --file layout.json -f` 恢复坐标与顺序（未在快照中的图标保持原位）。
+- **布局保留**：`all-view copy-group` 默认保留原始桌面与夹内坐标及空间留白（可传 `--keep-layout false` 关闭）；`item`、`container`、`all-view` 的 `move`/`copy`/`add` 也支持 `--keep-layout` 或 `-x`/`-y`。
+
 ## 构建与验证
 
 从完整仓库根目录运行（需要 Go 1.22 或更高版本）：

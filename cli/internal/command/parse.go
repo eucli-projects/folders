@@ -13,12 +13,15 @@ import (
 )
 
 type invocation struct {
-	words      []string
-	args       control.Args
-	configPath string
-	json       bool
-	help       bool
-	force      bool
+	words       []string
+	args        control.Args
+	configPath  string
+	outputPath  string
+	fileContent string
+	hasFile     bool
+	json        bool
+	help        bool
+	force       bool
 }
 
 var shortFlags = map[string]string{
@@ -32,9 +35,12 @@ var shortFlags = map[string]string{
 	"-k": "container",
 	"-s": "source",
 	"-e": "expected-version",
+	"-x": "x",
+	"-y": "y",
+	"-o": "output",
 }
 
-var fileSupportedFields = []string{"key", "name", "query", "path", "url", "order", "container", "source-group"}
+var fileSupportedFields = []string{"key", "name", "query", "path", "url", "order", "container", "source-group", "items", "data"}
 
 // Global options can occur before or after the operation. Reject duplicate and unknown arguments.
 func parse(argv []string, stdin io.Reader) (invocation, error) {
@@ -105,6 +111,12 @@ func wantsJSON(argv []string) bool {
 		if arg == "--json" || arg == "-j" {
 			return true
 		}
+		if arg == "--keep-layout" {
+			if i+1 < len(argv) && (argv[i+1] == "true" || argv[i+1] == "false") {
+				i++
+			}
+			continue
+		}
 		if _, ok := shortFlags[arg]; ok {
 			i++
 			continue
@@ -127,6 +139,12 @@ func isBoolFlag(arg string) bool {
 
 func parseOptionToken(argv []string, i int) (string, string, int, error) {
 	arg := argv[i]
+	if arg == "--keep-layout" {
+		if i+1 < len(argv) && (argv[i+1] == "true" || argv[i+1] == "false") {
+			return "keep-layout", argv[i+1], i + 1, nil
+		}
+		return "keep-layout", "true", i, nil
+	}
 	if longKey, ok := shortFlags[arg]; ok {
 		if i+1 >= len(argv) || isReservedFlagToken(argv[i+1]) {
 			return "", "", i, fmt.Errorf("%s (--%s) 缺少值", arg, longKey)
@@ -136,7 +154,7 @@ func parseOptionToken(argv []string, i int) (string, string, int, error) {
 		}
 		return longKey, argv[i+1], i + 1, nil
 	}
-	if !strings.HasPrefix(arg, "--") {
+	if !strings.HasPrefix(arg, "-") || !strings.HasPrefix(arg, "--") {
 		return "", "", i, fmt.Errorf("不支持 %s", arg)
 	}
 	key, value, inline := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
@@ -164,7 +182,7 @@ func isReservedFlagToken(tok string) bool {
 		return false
 	}
 	name, _, _ := strings.Cut(strings.TrimPrefix(tok, "--"), "=")
-	if name == "config" || name == "host" || name == "port" || name == "key" || name == "expected-version" {
+	if name == "config" || name == "host" || name == "port" || name == "key" || name == "expected-version" || name == "output" || name == "file" || name == "keep-layout" {
 		return true
 	}
 	if field, ok := strings.CutSuffix(name, "-file"); ok && slices.Contains(fileSupportedFields, field) {
@@ -185,6 +203,31 @@ func assignOption(in *invocation, key, value string, stdin io.Reader, usedStdin 
 			return errors.New("--config 重复")
 		}
 		in.configPath = value
+		return nil
+	}
+	if key == "output" {
+		if in.outputPath != "" {
+			return errors.New("--output 重复")
+		}
+		in.outputPath = value
+		return nil
+	}
+	if key == "file" {
+		if in.hasFile {
+			return errors.New("--file 重复")
+		}
+		if value == "-" {
+			if *usedStdin {
+				return errors.New("一次只能从 stdin 读取一个字段")
+			}
+			*usedStdin = true
+		}
+		text, err := readText(value, stdin)
+		if err != nil {
+			return fmt.Errorf("--file: %w", err)
+		}
+		in.fileContent = text
+		in.hasFile = true
 		return nil
 	}
 	if field, file := strings.CutSuffix(key, "-file"); file {

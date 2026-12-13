@@ -82,4 +82,54 @@ func TestCLIWithFolders(t *testing.T) {
 	if err != nil || len(srcAfter.Containers) != 1 || srcAfter.Containers[0].Name != "教程" || mirrored.ID == "" {
 		t.Fatalf("source container unexpectedly modified: %+v %v", srcAfter.Containers, err)
 	}
+
+	// Layout coordinates end-to-end via real CLI process: single, batch, swap, coord query, copy-group whitespace preservation, export -o, restore --file.
+	deskItem := call("item", "add", "-c", "url", "-g", "资源", "-n", "桌面站", "-u", site.URL+"/desk", "-x", "3", "-y", "2")
+	waitMetadata(t, svc)
+	call("layout", "set", "-c", "url", "-g", "资源", "-i", "教程", "-x", "1", "-y", "1", "-f")
+	call("layout", "set", "-c", "url", "-i", inBox.ID, "-x", "2", "-y", "0", "-f")
+	// Re-copy into a fresh all-view group and verify sparse coords & whitespace are preserved!
+	call("all-view", "copy-group", "-s", "url", "--source-group", "资源", "--name", "带坐标镜像")
+	allMirrored, err := svc.readWorkspaceView("all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mirroredDeskOK, mirroredBoxOK, mirroredMemberOK bool
+	for _, c := range allMirrored.Containers {
+		if c.Name == "教程" && c.Layout != nil && c.Layout.X == 1 && c.Layout.Y == 1 {
+			mirroredBoxOK = true
+		}
+	}
+	for _, it := range allMirrored.Items {
+		if it.SourceItemID == deskItem.ID && it.Layout != nil && it.Layout.X == 3 && it.Layout.Y == 2 {
+			mirroredDeskOK = true
+		}
+		if it.SourceItemID == inBox.ID && it.ContainerLayout != nil && it.ContainerLayout.X == 2 && it.ContainerLayout.Y == 0 {
+			mirroredMemberOK = true
+		}
+	}
+	if !mirroredBoxOK || !mirroredDeskOK || !mirroredMemberOK {
+		t.Fatalf("copy-group did not preserve all coords via CLI: box=%v desk=%v member=%v", mirroredBoxOK, mirroredDeskOK, mirroredMemberOK)
+	}
+	// Coordinate occupancy lookup & swap.
+	occ := call("layout", "get", "-c", "url", "-g", "资源", "-x", "3", "-y", "2").Data.(map[string]any)
+	if occ["occupied"] != true || occ["entry"].(map[string]any)["id"] != deskItem.ID {
+		t.Fatalf("unexpected CLI coord lookup: %+v", occ)
+	}
+	snapshotPath := filepath.Join(t.TempDir(), "layout-backup.json")
+	call("layout", "export", "-c", "url", "-g", "资源", "-o", snapshotPath)
+	call("layout", "swap", "-c", "url", "-g", "资源", "--a", deskItem.ID, "--b", "教程", "-f")
+	keepItem := call("item", "add", "-c", "url", "-g", "资源", "-n", "未提及项", "-u", site.URL+"/keep", "-x", "7", "-y", "0")
+	waitMetadata(t, svc)
+	call("layout", "restore", "--file", snapshotPath, "-f")
+	urlFinal, err := svc.readWorkspaceView("url")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := itemByID(urlFinal, deskItem.ID).Layout; l == nil || l.X != 3 || l.Y != 2 {
+		t.Fatalf("CLI layout restore did not restore deskItem to (3,2): %+v", l)
+	}
+	if l := itemByID(urlFinal, keepItem.ID).Layout; l == nil || l.X != 7 || l.Y != 0 {
+		t.Fatalf("CLI layout restore moved unmentioned item: %+v", l)
+	}
 }

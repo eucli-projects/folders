@@ -4,6 +4,7 @@ import { Box } from '@mui/material'
 import type { CollectionGridLayout, CollectionItem } from '../types'
 import { CollectionItemIconTile } from './CollectionItemIconTile'
 import { DEFAULT_CONTAINER_ICON_LAYOUT, createFolderGridMetrics, type FolderGridMetrics } from './iconLayout'
+import { collectGridNavNodes, type GridNavNode } from './keyboardNavigation'
 import {
   getFolderGridCanvasHeight,
   getFolderGridLayoutFromPixel,
@@ -21,6 +22,7 @@ type Props = {
   assetUrl?(assetId: string): string
   dropTargetActive?: boolean
   items: CollectionItem[]
+  keyboardSelectedItemId?: string | null
   onLayoutCommit(patches: ContainerGridPlacement[]): void
   onDragCancel?(event: ContainerGridDragEvent): void
   onDragEnd?(event: ContainerGridDragEvent, patches: ContainerGridPlacement[]): FolderGridDragEndResult | void
@@ -35,6 +37,8 @@ type Props = {
 type ContainerGridDragEvent = FolderGridDragEvent & { item: CollectionItem }
 
 type ContainerGridApi = {
+  getNavNodes(): GridNavNode[]
+  scrollItemIntoView(itemId: string): void
   currentPlacements(): ContainerGridPlacement[]
   placementsForDrop(itemId: string, layout: CollectionGridLayout): ContainerGridPlacement[]
   layoutFromClientPoint(clientX: number, clientY: number, offsetX?: number, offsetY?: number): CollectionGridLayout | null
@@ -63,7 +67,15 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
       props.onReady(null)
       return undefined
     }
+    const gridNode = editor.gridNode
     props.onReady({
+      getNavNodes: () => collectGridNavNodes(layoutItems.map(item => item.id), editor.activeLayouts),
+      scrollItemIntoView: itemId => {
+        const tile = Array.from(gridNode.children).find(
+          (child): child is HTMLElement => child instanceof HTMLElement && child.dataset.entryKey === itemId,
+        )
+        tile?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      },
       currentPlacements: () => currentPlacements(editor.activeLayouts),
       placementsForDrop: (itemId, layout) => currentPlacementsForDrop(layoutItems, editor.baseLayouts, itemId, layout, editor.columnCount),
       layoutFromClientPoint: (clientX, clientY, offsetX = 0, offsetY = 0) => {
@@ -98,11 +110,12 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
             className={editor.muuriItemClassName}
             data-entry-key={item.id}
             data-container-grid-item="true"
+            data-keyboard-selected={props.keyboardSelectedItemId === item.id ? 'true' : undefined}
             sx={{
               position: 'absolute',
               width: rect.width,
               height: rect.height,
-              zIndex: editor.draggingId === item.id ? 3 : 1,
+              zIndex: editor.draggingId === item.id ? 3 : props.keyboardSelectedItemId === item.id ? 2 : 1,
               '&.muuri-item-releasing': { zIndex: 2 },
               '&.muuri-item-dragging': { zIndex: theme => theme.zIndex.modal + 2 },
             }}
@@ -112,6 +125,7 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
               dragging={editor.draggingId === item.id}
               item={itemById.get(item.id) || item}
               metrics={metrics}
+              selected={props.keyboardSelectedItemId === item.id}
               onContextMenu={(x, y) => props.onContextMenu(item, x, y)}
               onOpen={() => {
                 if (!editor.consumeSuppressedClick(item.id)) props.onOpenItem(item)
@@ -125,7 +139,7 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
   )
 }
 
-function ContainerGridItem(props: { assetUrl?(assetId: string): string; dragging: boolean; item: CollectionItem; metrics: FolderGridMetrics; onContextMenu(x: number, y: number): void; onOpen(): void; onRemove(): void }) {
+function ContainerGridItem(props: { assetUrl?(assetId: string): string; dragging: boolean; item: CollectionItem; metrics: FolderGridMetrics; selected?: boolean; onContextMenu(x: number, y: number): void; onOpen(): void; onRemove(): void }) {
   return (
     <CollectionItemIconTile
       action={{
@@ -138,6 +152,7 @@ function ContainerGridItem(props: { assetUrl?(assetId: string): string; dragging
       dragging={props.dragging}
       item={props.item}
       metrics={props.metrics}
+      selected={props.selected}
       variant="container"
       onContextMenu={props.onContextMenu}
       onOpen={props.onOpen}

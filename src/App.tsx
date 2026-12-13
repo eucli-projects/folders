@@ -70,7 +70,8 @@ import { wallpaperDeckFromWorkspace, wallpaperDeckWithWorkspace } from './deskto
 import { createDesktopWallpaperPreset, upsertDesktopWallpaperPresetView } from './desktopWallpaperPresets'
 import { isContainerDropTargetActive, resolveDesktopDragMode, resolveDesktopDropIntent } from './desktopDragState'
 import type { ContainerGridApi, ContainerGridPlacement } from './folder-grid/ContainerGridCanvas'
-import { buildDesktopGridEntries, filterDesktopGridEntries } from './folder-grid/desktopEntries'
+import { buildDesktopGridEntries, desktopEntryKey, filterDesktopGridEntries } from './folder-grid/desktopEntries'
+import { DEFAULT_KEYBOARD_NAV_ORIGIN, KEYBOARD_NAV_ORIGIN_OPTIONS, normalizeKeyboardNavOrigin } from './folder-grid/keyboardNavigation'
 import { groupContainerCount, groupIdForPage, groupItemCount } from './groupMembership'
 import { rememberGroupSelection, resolveGroupSelection, type GroupSelectionByCategory } from './groupSelection'
 import { assertItemCreationTarget, containerItemCreationTarget, desktopItemCreationTarget, type ItemCreationTarget } from './itemCreationTarget'
@@ -103,6 +104,7 @@ import type {
   FwLaunchInfo,
   FoldersUiState,
   GroupFormState,
+  KeyboardNavOrigin,
   Phase,
   WebIconDiscoveryResult,
   WebIconDiscoveryProgress,
@@ -111,6 +113,7 @@ import type {
 type CollectionItemFormPayload = Omit<CollectionItem, 'name' | 'icon'> & { name?: string; icon?: DesktopIcon | null }
 type CategoryWallpaperEntry = DesktopWallpaperDeck['categories'][number]
 type AllViewSelectionState = Record<string, boolean>
+type KeyboardGridSelection = { scopeKey: string; entryKey: string } | null
 import { FolderGridCanvas, type DesktopGridApi, type DesktopGridDragEvent, type DesktopGridExternalItemDrag, type DesktopGridLayoutPatch } from './folder-grid/FolderGridCanvas'
 import {
   DESKTOP_ICON_GAP_MAX,
@@ -193,6 +196,8 @@ export function App() {
   const [search, setSearch] = React.useState('')
   const [groupId, setGroupId] = React.useState(resolveGroupSelection(DEFAULT_WORKSPACE_VIEW, DEFAULT_GROUP_ID))
   const [groupIdByCategory, setGroupIdByCategory] = React.useState<GroupSelectionByCategory>({})
+  const [keyboardNavOrigin, setKeyboardNavOrigin] = React.useState<KeyboardNavOrigin>(DEFAULT_KEYBOARD_NAV_ORIGIN)
+  const [keyboardSelection, setKeyboardSelection] = React.useState<KeyboardGridSelection>(null)
   const [editing, setEditing] = React.useState<CollectionItem | null>(null)
   const [form, setForm] = React.useState<CollectionItemFormState>(EMPTY_ITEM_FORM)
   const pasteQueue = React.useRef({ tail: Promise.resolve(), count: 0 })
@@ -251,7 +256,7 @@ export function App() {
     await nextClient.request<FoldersUiState>('collections.ui-state.save', { uiState: nextUIState })
   }, [client])
 
-  const uiStateFromSelection = React.useCallback((categoryId: CollectionViewCategoryId, selections: GroupSelectionByCategory): FoldersUiState => ({
+  const uiStateFromSelection = React.useCallback((categoryId: CollectionViewCategoryId, selections: GroupSelectionByCategory, nextKeyboardNavOrigin: KeyboardNavOrigin = keyboardNavOrigin): FoldersUiState => ({
     activeCategoryId: categoryId,
     groupIdByCategory: {
       all: selections.all ?? DEFAULT_GROUP_ID,
@@ -259,11 +264,13 @@ export function App() {
       url: selections.url ?? '',
       file: selections.file ?? '',
     },
-  }), [])
+    keyboardNavOrigin: nextKeyboardNavOrigin,
+  }), [keyboardNavOrigin])
 
   const loadCategory = React.useCallback(async (categoryId: CollectionViewCategoryId, nextClient = client, preferredGroupId?: string) => {
     if (!nextClient) return null
     cancelWebIconDiscovery()
+    setKeyboardSelection(null)
     setBusy(true)
     try {
       const nextDoc = await nextClient.request<CategoryWorkspaceView>('collections.category.get', { categoryId })
@@ -285,6 +292,7 @@ export function App() {
 
   const selectGroup = React.useCallback((nextGroupId: string) => {
     const resolvedGroupId = resolveGroupSelection(doc, nextGroupId)
+    setKeyboardSelection(null)
     setGroupId(resolvedGroupId)
     setGroupIdByCategory(current => {
       const nextSelections = rememberGroupSelection(current, activeCategoryId, resolvedGroupId)
@@ -294,6 +302,7 @@ export function App() {
   }, [activeCategoryId, doc, saveUIState, uiStateFromSelection])
 
   const selectResolvedGroup = React.useCallback((resolvedGroupId: string) => {
+    setKeyboardSelection(null)
     setGroupId(resolvedGroupId)
     setGroupIdByCategory(current => {
       const nextSelections = rememberGroupSelection(current, activeCategoryId, resolvedGroupId)
@@ -304,6 +313,7 @@ export function App() {
 
   const selectCategory = React.useCallback((categoryId: CollectionViewCategoryId) => {
     if (categoryId === activeCategoryId) return
+    setKeyboardSelection(null)
     const nextSelections = rememberGroupSelection(groupIdByCategory, activeCategoryId, groupId)
     setActiveCategoryId(categoryId)
     setGroupIdByCategory(nextSelections)
@@ -316,23 +326,32 @@ export function App() {
     })
   }, [activeCategoryId, client, groupId, groupIdByCategory, loadCategory, saveUIState, uiStateFromSelection])
 
+  const saveKeyboardNavOrigin = React.useCallback(async (nextOrigin: KeyboardNavOrigin) => {
+    const normalized = normalizeKeyboardNavOrigin(nextOrigin)
+    const previousOrigin = keyboardNavOrigin
+    setKeyboardNavOrigin(normalized)
+    setKeyboardSelection(null)
+    if (!client) return
+    const nextSelections = rememberGroupSelection(groupIdByCategory, activeCategoryId, groupId)
+    try {
+      const saved = await client.request<FoldersUiState>('collections.ui-state.save', {
+        uiState: uiStateFromSelection(activeCategoryId, nextSelections, normalized),
+      })
+      setKeyboardNavOrigin(normalizeKeyboardNavOrigin(saved.keyboardNavOrigin))
+    } catch (e) {
+      setKeyboardNavOrigin(previousOrigin)
+      showToast(errorMessage(e, '保存键盘选中起始位置失败'), 'error')
+    }
+  }, [activeCategoryId, client, groupId, groupIdByCategory, keyboardNavOrigin, showToast, uiStateFromSelection])
+
   const refreshExternal = React.useCallback((next: CategoryWorkspaceView) => {
     setDoc(next)
     setGroupIdByCategory(next.uiState.groupIdByCategory)
+    setKeyboardNavOrigin(normalizeKeyboardNavOrigin(next.uiState.keyboardNavOrigin))
     setContextMenu(null)
     setContainerView(view => next.containers.find(c => c.id === view?.id) ?? null)
   }, [])
   useCollectionChanges(client, activeCategoryId, phase !== 'ready' || busy || !!desktopDrag || !!containerExtractDrag, refreshExternal)
-
-  useCollectionShortcutNavigation({
-    enabled: phase === 'ready' && !busy && !metadataIntent && !allViewSelectorOpen && !groupEditorOpen && !confirm && !settingsOpen && !editing && !containerEditorOpen,
-    groupNavigationEnabled: doc.groups.length > 1,
-    workspace: doc,
-    activeCategoryId,
-    groupId,
-    onSelectCategory: selectCategory,
-    onSelectGroup: selectGroup,
-  })
 
   const handleContainerGridReady = React.useCallback((containerId: string, instanceId: string, api: ContainerGridApi | null) => {
     const apis = containerGridApiByIdRef.current.get(containerId) || new Map<string, ContainerGridApi>()
@@ -374,9 +393,10 @@ export function App() {
       const initialUIState = await nextClient.request<FoldersUiState>('collections.ui-state.get')
       const initialCategoryId = initialUIState.activeCategoryId
       const initialGroupIdByCategory = initialUIState.groupIdByCategory
+      const initialKeyboardNavOrigin = normalizeKeyboardNavOrigin(initialUIState.keyboardNavOrigin)
       const nextDoc = await nextClient.request<CategoryWorkspaceView>('collections.category.get', { categoryId: initialCategoryId })
       const initialGroupId = resolveGroupSelection(nextDoc, initialGroupIdByCategory[initialCategoryId] ?? '')
-      setClient(nextClient); setActiveCategoryId(initialCategoryId); setGroupIdByCategory(initialGroupIdByCategory); setDoc(nextDoc); setGroupId(initialGroupId); setWallpaperDeck(wallpaperDeckFromWorkspace(nextDoc)); setPhase('ready'); await refreshStatus(); void refreshWallpaperDeck(nextClient)
+      setClient(nextClient); setActiveCategoryId(initialCategoryId); setGroupIdByCategory(initialGroupIdByCategory); setKeyboardNavOrigin(initialKeyboardNavOrigin); setKeyboardSelection(null); setDoc(nextDoc); setGroupId(initialGroupId); setWallpaperDeck(wallpaperDeckFromWorkspace(nextDoc)); setPhase('ready'); await refreshStatus(); void refreshWallpaperDeck(nextClient)
     } catch (e) {
       setPhase('failed'); setError(errorMessage(e, '启动收藏集后台失败')); await refreshStatus()
     } finally { setBusy(false) }
@@ -743,7 +763,7 @@ export function App() {
 
   function openDesktopEntry(entry: DesktopGridEntry) {
     if (entry.kind === 'item' && entry.item) void openItem(entry.item)
-    if (entry.kind === 'container' && entry.container) { setContainerDropViewState(null); setContainerView(entry.container); setContextMenu(null) }
+    if (entry.kind === 'container' && entry.container) { setKeyboardSelection(null); setContainerDropViewState(null); setContainerView(entry.container); setContextMenu(null) }
   }
 
   function closeContextMenu() {
@@ -1435,6 +1455,57 @@ export function App() {
   const containerSoftClosed = isContainerSoftClosedForExtractDrag(containerExtractDrag, containerView)
   const dropContainerHiddenItemId = extractedItemIdForContainerView(containerExtractDrag, containerDropView)
   const selectedGroup = doc.groups.find(group => group.id === groupId)
+  const shortcutNavEnabled = phase === 'ready' && !busy && !metadataIntent && !allViewSelectorOpen && !groupEditorOpen && !confirm && !settingsOpen && !editing && !containerEditorOpen
+  const gridNavEnabled = shortcutNavEnabled && !contextMenu && !desktopDrag && !containerExtractDrag && !containerDropView
+  const keyboardNavScopeKey = containerView
+    ? `container:${activeCategoryId}:${groupId}:${containerView.id}`
+    : `desktop:${activeCategoryId}:${groupId}:${search}`
+  const activeKeyboardEntryKey = React.useMemo(() => {
+    if (!gridNavEnabled || !keyboardSelection || keyboardSelection.scopeKey !== keyboardNavScopeKey) return null
+    if (containerView) {
+      return doc.items.some(item => item.containerId === containerView.id && item.id === keyboardSelection.entryKey)
+        ? keyboardSelection.entryKey
+        : null
+    }
+    return filteredEntries.some(entry => desktopEntryKey(entry.kind, entry.id) === keyboardSelection.entryKey)
+      ? keyboardSelection.entryKey
+      : null
+  }, [containerView, doc.items, filteredEntries, gridNavEnabled, keyboardNavScopeKey, keyboardSelection])
+
+  useCollectionShortcutNavigation({
+    enabled: shortcutNavEnabled,
+    groupNavigationEnabled: doc.groups.length > 1,
+    workspace: doc,
+    activeCategoryId,
+    groupId,
+    onSelectCategory: selectCategory,
+    onSelectGroup: selectGroup,
+    gridNavigation: {
+      enabled: gridNavEnabled,
+      selectedKey: activeKeyboardEntryKey,
+      origin: keyboardNavOrigin,
+      allowEscapeClear: !containerView,
+      getNodes: () => (containerView
+        ? latestContainerGridApi(containerView.id)?.getNavNodes() || []
+        : desktopGridApiRef.current?.getNavNodes() || []),
+      onSelect: key => {
+        setKeyboardSelection({ scopeKey: keyboardNavScopeKey, entryKey: key })
+        if (containerView) latestContainerGridApi(containerView.id)?.scrollItemIntoView(key)
+        else desktopGridApiRef.current?.scrollEntryIntoView(key)
+      },
+      onActivate: key => {
+        setKeyboardSelection(null)
+        if (containerView) {
+          const item = doc.items.find(current => current.containerId === containerView.id && current.id === key)
+          if (item) void openItem(item)
+          return
+        }
+        const entry = filteredEntries.find(current => desktopEntryKey(current.kind, current.id) === key)
+        if (entry) openDesktopEntry(entry)
+      },
+      onClear: () => setKeyboardSelection(null),
+    },
+  })
 
   return (
     <Box
@@ -1470,7 +1541,7 @@ export function App() {
         onGroupChange={selectGroup}
         onOpenGroupEditor={() => openGroupEditor(selectedGroup)}
         onOpenSettings={() => setSettingsOpen(true)}
-        onSearchChange={setSearch}
+        onSearchChange={value => { setKeyboardSelection(null); setSearch(value) }}
       />
 
       <AppFeedback
@@ -1492,6 +1563,7 @@ export function App() {
         entries={filteredEntries}
         externalDragPreview={externalDesktopDragPreview}
         externalDragState={desktopDrag}
+        keyboardSelectedKey={containerView ? null : activeKeyboardEntryKey}
         openContainer={activeDropContainer()}
         phase={phase}
         search={search}
@@ -1573,6 +1645,7 @@ export function App() {
         open={settingsOpen}
         status={status}
         iconLayout={visibleIconLayout}
+        keyboardNavOrigin={keyboardNavOrigin}
         assetUrl={client?.assetUrl}
         onClearWallpaper={() => void saveDesktopWallpaper(null)}
         onClose={() => setSettingsOpen(false)}
@@ -1583,6 +1656,7 @@ export function App() {
         onRestart={() => void connect({ restartBackend: true })}
         onSaveCategoryOrder={categoryOrder => void saveCategoryOrder(categoryOrder)}
         onSaveIconLayout={layout => void saveDesktopIconLayout(layout)}
+        onSaveKeyboardNavOrigin={origin => void saveKeyboardNavOrigin(origin)}
         onSaveWallpaperPresetView={(id, view) => void saveDesktopWallpaperPresetView(id, view)}
         onSelectWallpaperPreset={id => void selectDesktopWallpaperPreset(id)}
       />
@@ -1614,7 +1688,8 @@ export function App() {
         container={containerView}
         dropTargetActive={isContainerDropTargetActive(desktopDrag, containerView)}
         doc={doc}
-        onClose={() => setContainerView(null)}
+        keyboardSelectedItemId={containerView ? activeKeyboardEntryKey : null}
+        onClose={() => { setKeyboardSelection(null); setContainerView(null) }}
         onDismissContextMenu={closeContextMenu}
         onGridReady={handleContainerGridReady}
         onItemDragCancel={handleContainerItemDragCancel}
@@ -2099,6 +2174,7 @@ function SettingsDialog(props: {
   busy: boolean
   doc: CategoryWorkspaceView
   iconLayout: DesktopIconLayout
+  keyboardNavOrigin: KeyboardNavOrigin
   open: boolean
   status: DataDirStatus | null
   onClearWallpaper(): void
@@ -2110,6 +2186,7 @@ function SettingsDialog(props: {
   onRestart(): void
   onSaveCategoryOrder(categoryOrder: CollectionViewCategoryId[]): void
   onSaveIconLayout(layout: DesktopIconLayout): void
+  onSaveKeyboardNavOrigin(origin: KeyboardNavOrigin): void
   onSaveWallpaperPresetView(id: string, view: DesktopWallpaperView): void
   onSelectWallpaperPreset(id: string): void
 }) {
@@ -2270,6 +2347,47 @@ function SettingsDialog(props: {
                   恢复默认图标布局
                 </Button>
               </Stack>
+            </Stack>
+          </Paper>
+          <Paper elevation={0} sx={{ p: 2, borderRadius: 3, bgcolor: theme => alpha(theme.palette.primary.main, 0.06) }}>
+            <Stack spacing={1.5}>
+              <Box>
+                <Typography fontWeight={900}>键盘方向键选中</Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.35 }}>
+                  不按 Ctrl 直接按方向键时高亮选中桌面或收纳夹内图标，按 Enter / Space 打开；选择无高亮时首次按方向键的默认起始角。
+                </Typography>
+              </Box>
+              <Box
+                role="group"
+                aria-label="键盘选中起始位置"
+                sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1 }}
+              >
+                {KEYBOARD_NAV_ORIGIN_OPTIONS.map(option => {
+                  const selected = props.keyboardNavOrigin === option.value
+                  const isDefault = option.value === DEFAULT_KEYBOARD_NAV_ORIGIN
+                  return (
+                    <Button
+                      key={option.value}
+                      aria-pressed={selected}
+                      data-keyboard-nav-origin={option.value}
+                      variant={selected ? 'contained' : 'outlined'}
+                      disabled={props.busy}
+                      onClick={() => props.onSaveKeyboardNavOrigin(option.value)}
+                      sx={{
+                        justifyContent: 'space-between',
+                        px: 1.5,
+                        py: 1,
+                        borderRadius: 2.5,
+                        fontWeight: 800,
+                        bgcolor: selected ? 'primary.main' : 'rgba(255,255,255,0.72)',
+                      }}
+                    >
+                      <span>{option.label}</span>
+                      {isDefault ? <Typography component="span" variant="caption" sx={{ opacity: selected ? 0.9 : 0.7 }}>默认</Typography> : null}
+                    </Button>
+                  )
+                })}
+              </Box>
             </Stack>
           </Paper>
           <DesktopWallpaperSettings

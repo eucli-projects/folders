@@ -18,6 +18,7 @@ import {
   type DesktopGridHoverTarget,
 } from './desktopDragProjection'
 import { createFolderGridMetrics } from './iconLayout'
+import { collectGridNavNodes, type GridNavNode } from './keyboardNavigation'
 import { getFolderGridCanvasHeight, getFolderGridPixelRect, type FolderGridLayoutMap, type FolderGridLayoutSource } from './layout'
 import { useMuuriFolderGrid, type FolderGridDragEndResult } from './useMuuriFolderGrid'
 
@@ -41,12 +42,15 @@ type Props = {
   onReady?(api: DesktopGridApi | null): void
   externalDragPreview?: DesktopGridExternalItemDrag | null
   externalDragState?: DesktopDragState
+  keyboardSelectedKey?: string | null
   openContainer?: CollectionContainer | null
 }
 
 export type { DesktopGridLayoutPatch }
 export type { DesktopGridDragEvent, DesktopGridExternalDragProjection, DesktopGridExternalItemDrag, DesktopGridHoverTarget }
 export type DesktopGridApi = {
+  getNavNodes(): GridNavNode[]
+  scrollEntryIntoView(key: string): void
   projectExternalItemDrag(drag: DesktopGridExternalItemDrag, currentDrag: DesktopDragState, openContainer: CollectionContainer | null): DesktopGridExternalDragProjection | null
 }
 
@@ -103,6 +107,13 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
       return undefined
     }
     props.onReady({
+      getNavNodes: () => collectGridNavNodes(renderedItemIds, displayLayouts),
+      scrollEntryIntoView: key => {
+        const tile = Array.from(gridNode.children).find(
+          (child): child is HTMLElement => child instanceof HTMLElement && child.dataset.entryKey === key,
+        )
+        tile?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      },
       projectExternalItemDrag: (drag, currentDrag, openContainer) => {
         const gridRect = gridNode.getBoundingClientRect()
         const boundsRect = gridNode.parentElement?.getBoundingClientRect() || gridRect
@@ -110,7 +121,7 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
       },
     })
     return () => props.onReady?.(null)
-  }, [editor.baseLayouts, editor.columnCount, editor.gridNode, entryByKey, layoutItems, metrics, props.onReady, visibleEntryByKey])
+  }, [displayLayouts, editor.baseLayouts, editor.columnCount, editor.gridNode, entryByKey, layoutItems, metrics, props.onReady, renderedItemIds, visibleEntryByKey])
 
   if (!props.entries.length && !props.externalDragPreview) {
     return (
@@ -147,6 +158,7 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
               key={key}
               className={editor.muuriItemClassName}
               data-entry-key={key}
+              data-keyboard-selected={props.keyboardSelectedKey === key ? 'true' : undefined}
               sx={{
                 position: 'absolute',
                 display: 'block',
@@ -155,7 +167,7 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
                 minWidth: 0,
                 minHeight: 0,
                 boxSizing: 'border-box',
-                zIndex: editor.draggingId === key ? 3 : 1,
+                zIndex: editor.draggingId === key ? 3 : props.keyboardSelectedKey === key ? 2 : 1,
                 '&.muuri-item-releasing': { zIndex: 2 },
                 '&.muuri-item-dragging': { zIndex: theme => theme.zIndex.modal + 2 },
                 '&.muuri-item-hidden': { zIndex: 0 },
@@ -166,6 +178,7 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
                 dragging={editor.draggingId === key}
                 entry={entry}
                 metrics={metrics}
+                selected={props.keyboardSelectedKey === key}
                 workspace={props.workspace}
                 onOpen={() => {
                   if (!editor.consumeSuppressedClick(key)) props.onOpen(entry)

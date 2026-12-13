@@ -133,9 +133,12 @@ export type CategoryWorkspaceView = CategoryWorkspace & {
   uiState: FoldersUiState
 }
 
+export type KeyboardNavOrigin = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
+
 export type FoldersUiState = {
   activeCategoryId: CollectionViewCategoryId
   groupIdByCategory: Record<CollectionViewCategoryId, string>
+  keyboardNavOrigin?: KeyboardNavOrigin
 }
 
 export type CollectionsDoc = {

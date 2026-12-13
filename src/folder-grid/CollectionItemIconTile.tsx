@@ -20,6 +20,7 @@ type Props = {
   dragging: boolean
   item: CollectionItem
   metrics: FolderGridMetrics
+  selected?: boolean
   sourceCategory?: { icon: SvgIconComponent; label: string } | null
   variant: CollectionItemIconTileVariant
   onContextMenu(x: number, y: number): void
@@ -62,6 +63,7 @@ export function CollectionItemIconTile(props: Props): React.ReactNode {
         disableRipple
         onClick={props.onOpen}
         aria-label={`打开：${props.item.name}`}
+        data-keyboard-selected={props.selected ? 'true' : undefined}
         title={target}
         sx={{
           width: contentWidth,
@@ -75,6 +77,28 @@ export function CollectionItemIconTile(props: Props): React.ReactNode {
           borderRadius: isDesktop ? 4 : 5,
           color: 'inherit',
           textAlign: 'center',
+          bgcolor: props.selected
+            ? (isDesktop ? 'rgba(37, 99, 235, 0.28)' : 'rgba(37, 99, 235, 0.12)')
+            : 'transparent',
+          outline: props.selected
+            ? (isDesktop ? '2px solid rgba(255, 255, 255, 0.96)' : '2px solid rgba(37, 99, 235, 0.92)')
+            : 'none',
+          outlineOffset: props.selected ? (isDesktop ? 2 : 3) : 0,
+          boxShadow: props.selected
+            ? (isDesktop
+                ? '0 0 0 5px rgba(37, 99, 235, 0.52), 0 14px 30px rgba(15, 23, 42, 0.28)'
+                : '0 0 0 5px rgba(37, 99, 235, 0.22), 0 12px 24px rgba(37, 99, 235, 0.16)')
+            : 'none',
+          backdropFilter: props.selected && isDesktop ? 'blur(8px)' : undefined,
+          transition: 'background-color .14s ease, box-shadow .14s ease, outline-color .14s ease',
+          '& .desktop-grid-icon-surface': props.selected ? {
+            transform: 'translateY(-3px) scale(1.03)',
+          } : undefined,
+          '& .desktop-grid-source-badge': props.selected ? {
+            transform: 'translateY(-3px) scale(1.08)',
+            bgcolor: 'rgba(37, 99, 235, 0.92)',
+            boxShadow: '0 12px 24px rgba(37, 99, 235, 0.28), 0 8px 18px rgba(15, 23, 42, 0.24)',
+          } : undefined,
           '&:hover .desktop-grid-icon-surface': {
             transform: 'translateY(-3px)',
           },

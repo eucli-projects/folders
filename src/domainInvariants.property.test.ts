@@ -15,6 +15,12 @@ import {
   normalizeDesktopIconLayout,
   type FolderGridMetrics,
 } from './folder-grid/iconLayout'
+import {
+  findNextGridNavNode,
+  stepGridNavSelection,
+  type GridNavDirection,
+  type GridNavNode,
+} from './folder-grid/keyboardNavigation'
 import { groupContainerCount, groupIdForPage, groupItemCount, itemHasGroup, itemMatchesGroup } from './groupMembership'
 import {
   rememberGroupSelection,
@@ -31,6 +37,7 @@ import type {
   CollectionTarget,
   CollectionViewCategoryId,
   DesktopIconLayout,
+  KeyboardNavOrigin,
 } from './types'
 
 // 域纯函数属性测试：固定种子 + 固定运行次数，只从 PROPERTY_SEED 读取复现种子。
@@ -443,6 +450,60 @@ describe('属性 · 剪贴板文本与项目创建目标', () => {
           }
         }
       }),
+      PROPERTY_OPTIONS,
+    )
+  })
+
+  it('网格方向键导航只落在实际图标且遵守方向单调性与同行同列优先', () => {
+    const gridDirectionArb = fc.constantFrom<GridNavDirection>('up', 'down', 'left', 'right')
+    const gridOriginArb = fc.constantFrom<KeyboardNavOrigin>('top-left', 'top-right', 'bottom-left', 'bottom-right')
+    const uniqueGridNodesArb = fc.uniqueArray(
+      fc.record({ x: fc.nat({ max: 12 }), y: fc.nat({ max: 12 }) }),
+      { maxLength: 24, selector: coord => `${coord.x},${coord.y}` },
+    ).map((coords): GridNavNode[] => coords.map((coord, index) => ({ id: `node-${index}`, x: coord.x, y: coord.y })))
+
+    fc.assert(
+      fc.property(
+        uniqueGridNodesArb,
+        fc.option(fc.nat({ max: 30 }), { nil: null }),
+        gridDirectionArb,
+        gridOriginArb,
+        (nodes, currentIndex, direction, origin) => {
+          const currentId = currentIndex !== null && nodes.length > 0 ? nodes[currentIndex % nodes.length].id : null
+          const nextId = stepGridNavSelection(nodes, currentId, direction, origin)
+
+          if (nodes.length === 0) {
+            expect(nextId).toBeNull()
+            return
+          }
+
+          expect(nextId).not.toBeNull()
+          const nextNode = nodes.find(node => node.id === nextId)
+          expect(nextNode).toBeDefined()
+
+          if (currentId !== null && nextNode && nextId !== currentId) {
+            const currentNode = nodes.find(node => node.id === currentId)!
+            if (direction === 'right') expect(nextNode.x).toBeGreaterThan(currentNode.x)
+            if (direction === 'left') expect(nextNode.x).toBeLessThan(currentNode.x)
+            if (direction === 'down') expect(nextNode.y).toBeGreaterThan(currentNode.y)
+            if (direction === 'up') expect(nextNode.y).toBeLessThan(currentNode.y)
+
+            const exactAxisCandidates = nodes.filter(node => {
+              if (node.id === currentNode.id) return false
+              if (direction === 'right') return node.y === currentNode.y && node.x > currentNode.x
+              if (direction === 'left') return node.y === currentNode.y && node.x < currentNode.x
+              if (direction === 'down') return node.x === currentNode.x && node.y > currentNode.y
+              return node.x === currentNode.x && node.y < currentNode.y
+            })
+            if (exactAxisCandidates.length > 0) {
+              const direct = findNextGridNavNode(nodes, currentNode, direction)
+              expect(direct?.id).toBe(nextNode.id)
+              if (direction === 'right' || direction === 'left') expect(nextNode.y).toBe(currentNode.y)
+              else expect(nextNode.x).toBe(currentNode.x)
+            }
+          }
+        },
+      ),
       PROPERTY_OPTIONS,
     )
   })

@@ -14,6 +14,7 @@ type Props = {
   dropTargetActive?: boolean
   doc: CategoryWorkspaceView
   hiddenItemId?: string
+  keyboardSelectedItemId?: string | null
   onClose(): void
   onDismissContextMenu(): void
   onItemDragCancel?(event: ContainerItemDragEvent): void
@@ -225,6 +226,7 @@ export function ContainerOverlay(props: Props): React.ReactNode {
             assetUrl={props.assetUrl}
             dropTargetActive={props.dropTargetActive}
             items={items}
+            keyboardSelectedItemId={props.keyboardSelectedItemId}
             onDragCancel={event => props.onItemDragCancel?.(withBoundary(event, panelRef.current))}
             onDragEnd={(event, patches) => props.onItemDragEnd?.(withBoundary(event, panelRef.current), patches)}
             onDragMove={event => props.onItemDragMove?.(withBoundary(event, panelRef.current))}

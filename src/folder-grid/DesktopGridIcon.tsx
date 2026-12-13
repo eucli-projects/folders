@@ -16,6 +16,7 @@ type Props = {
   dragging: boolean
   entry: DesktopGridEntry
   metrics: FolderGridMetrics
+  selected?: boolean
   onOpen(): void
   onContextMenu(x: number, y: number): void
 }
@@ -30,6 +31,7 @@ export function DesktopGridIcon(props: Props): React.ReactNode {
         dragging={props.dragging}
         item={props.entry.item}
         metrics={props.metrics}
+        selected={props.selected}
         sourceCategory={sourceCategory}
         variant="desktop"
         onContextMenu={props.onContextMenu}
@@ -64,6 +66,7 @@ export function DesktopGridIcon(props: Props): React.ReactNode {
         disableRipple
         onClick={props.onOpen}
         aria-label={`打开：${props.entry.name}`}
+        data-keyboard-selected={props.selected ? 'true' : undefined}
         title={props.entry.name}
         sx={{
           width: props.metrics.itemWidth,
@@ -77,6 +80,18 @@ export function DesktopGridIcon(props: Props): React.ReactNode {
           borderRadius: 4,
           color: 'inherit',
           textAlign: 'center',
+          bgcolor: props.selected ? 'rgba(37, 99, 235, 0.28)' : 'transparent',
+          outline: props.selected ? '2px solid rgba(255, 255, 255, 0.96)' : 'none',
+          outlineOffset: props.selected ? 2 : 0,
+          boxShadow: props.selected
+            ? '0 0 0 5px rgba(37, 99, 235, 0.52), 0 14px 30px rgba(15, 23, 42, 0.28)'
+            : 'none',
+          backdropFilter: props.selected ? 'blur(8px)' : undefined,
+          transition: 'background-color .14s ease, box-shadow .14s ease, outline-color .14s ease',
+          '& .desktop-grid-icon-surface': props.selected ? {
+            transform: 'translateY(-3px) scale(1.03)',
+            boxShadow: '0 18px 34px rgba(15, 23, 42, 0.22)',
+          } : undefined,
           '&:hover .desktop-grid-icon-surface': {
             transform: 'translateY(-3px)',
             boxShadow: '0 18px 34px rgba(15, 23, 42, 0.18)',

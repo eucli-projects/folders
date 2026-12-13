@@ -727,6 +727,66 @@ func TestCategoryOrderSavePersistsAndOrdersWorkspaces(t *testing.T) {
 	}
 }
 
+func TestUIStateKeyboardNavOriginPersistsAndValidates(t *testing.T) {
+	svc := readyService(t)
+	initial, err := svc.readCollections()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if initial.UIState.KeyboardNavOrigin != defaultKeyboardNavOrigin {
+		t.Fatalf("expected default keyboardNavOrigin %q, got %q", defaultKeyboardNavOrigin, initial.UIState.KeyboardNavOrigin)
+	}
+
+	for _, origin := range []string{"top-right", "bottom-left", "bottom-right", "top-left"} {
+		saved, err := svc.saveUIState(foldersUIState{
+			ActiveCategoryID:  "all",
+			GroupIDByCategory: initial.UIState.GroupIDByCategory,
+			KeyboardNavOrigin: origin,
+		})
+		if err != nil {
+			t.Fatalf("save origin %q: %v", origin, err)
+		}
+		if saved.KeyboardNavOrigin != origin {
+			t.Fatalf("expected saved origin %q, got %q", origin, saved.KeyboardNavOrigin)
+		}
+	}
+
+	if _, err := svc.saveUIState(foldersUIState{
+		ActiveCategoryID:  "folder",
+		GroupIDByCategory: initial.UIState.GroupIDByCategory,
+		KeyboardNavOrigin: "bottom-right",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Saving UI state without specifying keyboardNavOrigin preserves existing value.
+	preserved, err := svc.saveUIState(foldersUIState{
+		ActiveCategoryID:  "url",
+		GroupIDByCategory: initial.UIState.GroupIDByCategory,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preserved.KeyboardNavOrigin != "bottom-right" {
+		t.Fatalf("expected omitted keyboardNavOrigin to be preserved, got %q", preserved.KeyboardNavOrigin)
+	}
+	// Workspace mutations preserve keyboardNavOrigin.
+	view, err := svc.addCollectionGroup("folder", collectionGroup{ID: "work", Name: "工作"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.UIState.KeyboardNavOrigin != "bottom-right" {
+		t.Fatalf("expected workspace write to preserve keyboardNavOrigin, got %q", view.UIState.KeyboardNavOrigin)
+	}
+	// Invalid corner is rejected.
+	if _, err := svc.saveUIState(foldersUIState{
+		ActiveCategoryID:  "all",
+		GroupIDByCategory: initial.UIState.GroupIDByCategory,
+		KeyboardNavOrigin: "center",
+	}); err == nil || !strings.Contains(err.Error(), "keyboardNavOrigin") {
+		t.Fatalf("expected invalid keyboardNavOrigin error, got %v", err)
+	}
+}
+
 func TestCurrentBaselineRejectsInvalidReferencesAndDuplicates(t *testing.T) {
 	svc := readyService(t)
 

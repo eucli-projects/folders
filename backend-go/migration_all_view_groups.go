@@ -19,7 +19,12 @@ func allViewGroupsMigration() dataMigration {
 			if err != nil {
 				return err
 			}
-			return svc.writeCollections(doc)
+			normalized, err := normalizeCollectionsDocWithOrder(doc, doc.CategoryOrder, 10)
+			if err != nil {
+				return err
+			}
+			normalized.UpdatedAt = nowText()
+			return writeJSON(filepath.Join(svc.dataDir, dataFile), normalized)
 		},
 	}
 }

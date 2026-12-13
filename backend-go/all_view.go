@@ -32,13 +32,17 @@ func buildAllCategoryWorkspace(doc collectionsDoc) (categoryWorkspace, error) {
 		item.SourceCategoryID = ref.CategoryID
 		item.SourceItemID = ref.ItemID
 		item.GroupID = ref.GroupID
-		item.ContainerID = ""
-		item.ContainerLayout = nil
+		item.ContainerID = ref.ContainerID
+		item.ContainerLayout = ref.ContainerLayout
 		item.Layout = ref.Layout
 		item.PageOrder = ref.PageOrder
 		items = append(items, item)
 	}
-	return categoryWorkspace{ID: "all", Groups: doc.AllView.Groups, Items: items, Containers: []desktopContainer{}, Desktop: doc.AllView.Desktop}, nil
+	containers := append([]desktopContainer(nil), doc.AllView.Containers...)
+	if containers == nil {
+		containers = []desktopContainer{}
+	}
+	return categoryWorkspace{ID: "all", Groups: doc.AllView.Groups, Items: items, Containers: containers, Desktop: doc.AllView.Desktop}, nil
 }
 
 func sourceItemByAllViewRef(categories []categoryWorkspace) map[string]collectionItem {
@@ -65,46 +69,99 @@ func normalizeAllCategoryView(raw allCategoryView, categories []categoryWorkspac
 	if err != nil {
 		return allCategoryView{}, fmt.Errorf("allView: %w", err)
 	}
+	containers, containerGroupByID, err := normalizeAllViewContainers(raw.Containers, groups)
+	if err != nil {
+		return allCategoryView{}, err
+	}
 	itemByRef := sourceItemByAllViewRef(categories)
 	items := make([]allViewItemReference, 0, len(raw.Items))
 	seen := map[string]bool{}
 	for index, item := range raw.Items {
-		categoryID := normalizeCategoryID(item.CategoryID)
-		itemID := strings.TrimSpace(item.ItemID)
-		key := allViewRefKey(categoryID, itemID)
-		if categoryID == "" || itemID == "" {
-			return allCategoryView{}, fmt.Errorf("allView.items[%d]: categoryId and itemId are required", index)
-		}
-		group, err := normalizeGroupID(item.GroupID, groups)
+		normalized, membership, err := normalizeAllViewRef(item, index, groups, containerGroupByID, itemByRef)
 		if err != nil {
-			return allCategoryView{}, fmt.Errorf("allView.items[%d]: %w", index, err)
+			return allCategoryView{}, err
 		}
-		membership := group + ":" + key
 		if seen[membership] {
-			return allCategoryView{}, fmt.Errorf("allView.items[%d]: duplicate source item: %s", index, key)
+			return allCategoryView{}, fmt.Errorf("allView.items[%d]: duplicate source item: %s", index, allViewRefKey(normalized.CategoryID, normalized.ItemID))
 		}
-		if _, ok := itemByRef[key]; !ok {
-			return allCategoryView{}, fmt.Errorf("allView.items[%d]: source item not found: %s", index, key)
-		}
-		if item.PageOrder < 0 {
-			return allCategoryView{}, fmt.Errorf("allView.items[%d]: pageOrder must be non-negative", index)
-		}
-		var layout *folderGridLayout
-		if item.Layout != nil {
-			normalizedLayout, err := validateGridLayout(*item.Layout)
-			if err != nil {
-				return allCategoryView{}, fmt.Errorf("allView.items[%d]: %w", index, err)
-			}
-			layout = &normalizedLayout
-		}
-		items = append(items, allViewItemReference{GroupID: group, CategoryID: categoryID, ItemID: itemID, PageOrder: item.PageOrder, Layout: layout})
+		items = append(items, normalized)
 		seen[membership] = true
 	}
 	desktop, err := normalizeDesktopState(raw.Desktop)
 	if err != nil {
 		return allCategoryView{}, fmt.Errorf("allView.desktop: %w", err)
 	}
-	return allCategoryView{Groups: groups, Items: items, Desktop: desktop}, nil
+	return allCategoryView{Groups: groups, Items: items, Containers: containers, Desktop: desktop}, nil
+}
+
+func normalizeAllViewContainers(raw []desktopContainer, groups []collectionGroup) ([]desktopContainer, map[string]string, error) {
+	containers := make([]desktopContainer, 0, len(raw))
+	groupByID := make(map[string]string, len(raw))
+	for i, c := range raw {
+		normalized, err := normalizeDesktopContainer(c, groups, false)
+		if err != nil {
+			return nil, nil, fmt.Errorf("allView.containers[%d]: %w", i, err)
+		}
+		if _, dup := groupByID[normalized.ID]; dup {
+			return nil, nil, fmt.Errorf("allView.containers[%d]: duplicate container id: %s", i, normalized.ID)
+		}
+		containers = append(containers, normalized)
+		groupByID[normalized.ID] = normalized.GroupID
+	}
+	return containers, groupByID, nil
+}
+
+func normalizeAllViewRef(item allViewItemReference, index int, groups []collectionGroup, containerGroupByID map[string]string, itemByRef map[string]collectionItem) (allViewItemReference, string, error) {
+	categoryID := normalizeCategoryID(item.CategoryID)
+	itemID := strings.TrimSpace(item.ItemID)
+	key := allViewRefKey(categoryID, itemID)
+	if categoryID == "" || itemID == "" {
+		return allViewItemReference{}, "", fmt.Errorf("allView.items[%d]: categoryId and itemId are required", index)
+	}
+	group, err := normalizeGroupID(item.GroupID, groups)
+	if err != nil {
+		return allViewItemReference{}, "", fmt.Errorf("allView.items[%d]: %w", index, err)
+	}
+	if _, ok := itemByRef[key]; !ok {
+		return allViewItemReference{}, "", fmt.Errorf("allView.items[%d]: source item not found: %s", index, key)
+	}
+	if item.PageOrder < 0 {
+		return allViewItemReference{}, "", fmt.Errorf("allView.items[%d]: pageOrder must be non-negative", index)
+	}
+	containerID := strings.TrimSpace(item.ContainerID)
+	if containerID != "" {
+		cGroup, exists := containerGroupByID[containerID]
+		if !exists {
+			return allViewItemReference{}, "", fmt.Errorf("allView.items[%d]: container not found: %s", index, containerID)
+		}
+		if cGroup != group {
+			return allViewItemReference{}, "", fmt.Errorf("allView.items[%d]: container group mismatch: %s", index, containerID)
+		}
+	}
+	if containerID == "" && item.ContainerLayout != nil {
+		return allViewItemReference{}, "", fmt.Errorf("allView.items[%d]: containerLayout requires containerId", index)
+	}
+	layout, err := validateOptionalGridLayout(item.Layout, index)
+	if err != nil {
+		return allViewItemReference{}, "", err
+	}
+	containerLayout, err := validateOptionalGridLayout(item.ContainerLayout, index)
+	if err != nil {
+		return allViewItemReference{}, "", err
+	}
+	ref := allViewItemReference{GroupID: group, CategoryID: categoryID, ItemID: itemID, PageOrder: item.PageOrder, ContainerID: containerID, Layout: layout, ContainerLayout: containerLayout}
+	return ref, group + ":" + key, nil
+}
+
+func validateOptionalGridLayout(raw *folderGridLayout, index int) (*folderGridLayout, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	normalized, err := validateGridLayout(*raw)
+	if err != nil {
+		return nil, fmt.Errorf("allView.items[%d]: %w", index, err)
+	}
+	return &normalized, nil
 }
 
 // 复用分组和布局操作；全部视图只持久化来源、组内顺序和位置。
@@ -125,9 +182,9 @@ func (svc *service) updateViewWorkspace(category string, mutate func(*categoryWo
 	}
 	refs := make([]allViewItemReference, 0, len(view.Items))
 	for _, item := range view.Items {
-		refs = append(refs, allViewItemReference{GroupID: item.GroupID, CategoryID: item.SourceCategoryID, ItemID: item.SourceItemID, Layout: item.Layout, PageOrder: item.PageOrder})
+		refs = append(refs, allViewItemReference{GroupID: item.GroupID, CategoryID: item.SourceCategoryID, ItemID: item.SourceItemID, ContainerID: item.ContainerID, Layout: item.Layout, ContainerLayout: item.ContainerLayout, PageOrder: item.PageOrder})
 	}
-	doc.AllView.Groups, doc.AllView.Items = view.Groups, refs
+	doc.AllView.Groups, doc.AllView.Items, doc.AllView.Containers = view.Groups, refs, view.Containers
 	return svc.commitWorkspace(doc, view)
 }
 

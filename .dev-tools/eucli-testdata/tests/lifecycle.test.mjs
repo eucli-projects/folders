@@ -57,6 +57,7 @@ test('fresh → append → reset → clean 全生命周期', (t) => {
   assert.deepEqual(doc.allView, {
     groups: [{ id: 'default', name: '全部' }],
     items: [],
+    containers: [],
     desktop: { iconLayout: { rowGap: 0, columnGap: 0, iconScale: 0.75 } },
   })
   assert.deepEqual(doc.uiState, {

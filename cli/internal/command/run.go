@@ -122,8 +122,22 @@ func execute(in invocation, reply control.Reply) (control.Reply, int, error) {
 	if err := cfg.Apply(in.args); err != nil {
 		return reply, usageError, err
 	}
+	if in.force && in.args["expected-version"] != "" {
+		return reply, usageError, errors.New("不能同时指定 --force 和 --expected-version")
+	}
+	autoVersion := in.force && op.Mode == control.Change
+	if autoVersion {
+		in.args["expected-version"] = "pending-auto-version"
+	}
 	if err := op.Validate(in.args); err != nil {
 		return reply, usageError, err
+	}
+	if autoVersion {
+		ver, err := fetchCurrentVersion(cfg)
+		if err != nil {
+			return reply, environmentError, err
+		}
+		in.args["expected-version"] = ver
 	}
 	result, err := client.Call(cfg, op, in.args)
 	if err != nil {
@@ -133,4 +147,19 @@ func execute(in invocation, reply control.Reply) (control.Reply, int, error) {
 		return result, operationError, nil
 	}
 	return result, success, nil
+}
+
+func fetchCurrentVersion(cfg config.Connection) (string, error) {
+	op, _ := control.Lookup("category/list")
+	reply, err := client.Call(cfg, op, control.Args{})
+	if err != nil {
+		return "", err
+	}
+	if !reply.OK || reply.Version == "" {
+		if reply.Error != "" {
+			return "", errors.New(reply.Error)
+		}
+		return "", errors.New("无法获取当前收藏版本")
+	}
+	return reply.Version, nil
 }

@@ -4,10 +4,10 @@ var guides = map[string]string{
 	"guide": `folders-cli guide <主题>
   concept      CLI 与 Folders 的分工
   connection   在本机建立连接和切换实例
-  collection   收藏录入、筛选和搜索
-  group        分组顺序与全部视图
-  container    收纳夹与成员
-  changes      受保护的更新与自动化`,
+  collection   收藏录入、筛选、排序和搜索
+  group        分组顺序、全部视图与整组复制
+  container    收纳夹、成员与跨组操作
+  changes      受保护的更新、--force 与自动化`,
 	"guide/concept": `Folders 管理数据，CLI 只连接运行中的 Folders。退出 Folders 后 CLI 不会拉起后台。
 命令只管理收藏记录。移除记录不删除原始文件，也不能执行任何本机目标。
 help、guide、version 和连接配置都可离线使用。`,
@@ -16,18 +16,20 @@ help、guide、version 和连接配置都可离线使用。`,
 用 folders-cli health 验证。连接失败检查运行状态和端口，鉴权失败请重新同步 Key。
 一份配置连接一个实例，默认配置在可执行文件旁。用 --config <路径> 显式切换；--port 与 --key 只覆盖本次调用。
 配置含明文 Key，请限制文件访问，切勿上传。`,
-	"guide/collection": `先用 group list --category url 查看分组 ID，再用 item add --category url --group default --url https://example.com --name 示例。
-分类 folder 与 file 对应文件夹和文件，使用 --path。需要传入特殊字符时可用 --path-file、--url-file 或 --name-file。
-item search 文档 按名称或目标搜索三个来源分类。指定 --category 和 --group 可限定范围。`,
-	"guide/group": `每个分类独立管理分组。group add --category all --name 学习 可为“全部”新建一组。
-用 all-view add --group <组ID> --source url --id <来源ID> 添加图标；all-view list --group <组ID> 返回引用 ID。
-同一来源可出现在多个组。移除一个引用不会修改原收藏。移动或复制引用用 item move/copy --category all。
-解散分组时条目转入剩余首组，重复引用保留接收组位置。最后一个非空分组不能解散。
-reorder 提交逗号分隔的完整 ID 序列。`,
-	"guide/container": `文件夹、网址和文件分类可在各自组内建立收纳夹。container add --category url --group default --name 文档。
-用 container put --category url --id <收纳夹ID> --item <收藏ID> --expected-version <版本> 放入同组收藏。
-extract 将成员移回桌面；remove 解散收纳夹并保留收藏。`,
-	"guide/changes": `查询或写入成功时返回 version。更新、移除、重排和移动使用 --expected-version <版本>，版本不符时请重新查询并核对变更，不要盲目重试。
-示例：item get --category url --id <ID> --json；再用 item update --category url --id <ID> --name 新名 --expected-version <版本>。
---json 成功写 stdout，失败写 stderr。检查退出码、ok、operation、id、data、version 和 error。`,
+	"guide/collection": `分组与收纳夹均支持直接传名称或 ID，并支持短参数（-c 分类、-g 分组、-k 收纳夹、-i ID、-n 名称）。
+新增并直接入夹：item add -c url -g 资源 -k 教程 -u https://example.com -n 示例。
+筛选与列表：item list 可省略 -c 跨分类列出；-k <夹名|ID|none> 可按收纳夹或仅桌面项筛选。
+搜索：item search <关键词> 支持按名称、路径/网址、分组名和收纳夹名匹配；搜索 - 开头内容可用 -- 结束选项解析（如 item search -- -api）。
+排序与批量：item move/copy/remove 的 --id 支持逗号分隔批量处理；item reorder 设置完整顺序。`,
+	"guide/group": `每个分类独立管理分组。group add -c all -n 学习 可为“全部”新建一组。
+用 all-view add -g <组> -s url -i <ID1,ID2> [-k <收纳夹>] 添加引用；all-view list [-g <组>] [-k <夹>] 返回引用与来源。
+整组复制：all-view copy-group -s url --source-group 资源 可把原分类整组连同收纳夹与成员引用一键复制到“全部”，不改动原分类。
+移动或复制引用可用 all-view move/copy（或 item move/copy -c all）；移除引用不修改原收藏。
+解散分组时条目转入剩余首组，重复引用保留接收组位置。最后一个非空分组不能解散。`,
+	"guide/container": `全部、文件夹、网址和文件四个视图均支持收纳夹。container add -c all -g 资源 -n 教程。
+container put/extract 支持逗号分隔的 --item 批量移入/移出；container move/copy 可将收纳夹及全部成员整夹移动或复制到目标组。
+container list/get 可省略 -c 跨分类定位，名称唯一时直接传名称即可；remove 解散收纳夹并保留收藏。`,
+	"guide/changes": `查询或写入成功时返回 64 位 version。修改、移除、重排和移动需提交 --expected-version（支持完整值或 8 位以上前缀），版本不符返回 409。
+人工交互或单步脚本确认直接覆盖最新状态时，可改用 -f / --force 自动获取当前版本（不能与 --expected-version 同时使用）。
+--json（-j）成功写 stdout，失败写 stderr。检查退出码、ok、operation、id、data、version 和 error。`,
 }

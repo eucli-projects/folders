@@ -100,7 +100,10 @@ func (svc *service) performExternal(r *http.Request, op control.Operation, a con
 		reply.Data = map[string]any{"service": "folders", "apiVersion": 1}
 		return reply, 200
 	}
-	fail := func(code int, err error) (control.Reply, int) { reply.Error = err.Error(); return reply, code }
+	fail := func(code int, err error) (control.Reply, int) {
+		reply.Error = localizeExternalError(err)
+		return reply, code
+	}
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
 	if err := r.Context().Err(); err != nil {
@@ -119,10 +122,11 @@ func (svc *service) performExternal(r *http.Request, op control.Operation, a con
 		if err != nil {
 			return fail(400, err)
 		}
+		populateQueryReplyMeta(&reply)
 		reply.OK = true
 		return reply, http.StatusOK
 	}
-	if op.Mode == control.Change && a["expected-version"] != reply.Version {
+	if op.Mode == control.Change && !matchesExpectedVersion(a["expected-version"], reply.Version) {
 		return fail(409, errors.New("收藏数据已变更，请重新查询后核对版本"))
 	}
 	result, err := svc.externalMutation(doc, op.Path, a)
@@ -144,4 +148,31 @@ func (svc *service) performExternal(r *http.Request, op control.Operation, a con
 	}
 	reply.OK = true
 	return reply, http.StatusOK
+}
+
+func matchesExpectedVersion(expected, actual string) bool {
+	expected = strings.TrimSpace(expected)
+	if expected == actual {
+		return true
+	}
+	return len(expected) >= 8 && strings.HasPrefix(actual, expected)
+}
+
+func populateQueryReplyMeta(reply *control.Reply) {
+	switch v := reply.Data.(type) {
+	case externalItemView:
+		if reply.Category == "" {
+			reply.Category = v.CategoryID
+		}
+		reply.ID = v.ID
+	case collectionGroup:
+		reply.ID = v.ID
+	case map[string]any:
+		if c, ok := v["container"].(externalContainerView); ok {
+			if reply.Category == "" {
+				reply.Category = c.CategoryID
+			}
+			reply.ID = c.ID
+		}
+	}
 }

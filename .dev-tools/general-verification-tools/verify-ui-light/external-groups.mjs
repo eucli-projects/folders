@@ -67,10 +67,14 @@ async function verifyLiveIconAndSelection(page, { group, name }) {
   await icon.waitFor()
 }
 
-async function verifyRestoredAndDisable(page, { group, name, port }) {
+async function verifyRestoredAndDisable(page, { group, name, containerName, port }) {
   await page.locator('button[aria-label="全部"][aria-pressed="true"]').waitFor()
   await page.getByRole('combobox', { name: '分组', exact: true }).filter({ hasText: group }).waitFor()
   await page.locator(`[aria-label="打开：${name}"]`).first().waitFor()
+  await page.getByText(containerName, { exact: true }).first().waitFor()
+  if (!(await page.getByRole('button', { name: '收纳夹', exact: true }).isEnabled())) {
+    throw new Error('全部视图顶部收纳夹按钮未启用')
+  }
   await page.getByRole('button', { name: '设置', exact: true }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByText(`运行中 · 127.0.0.1:${port}`, { exact: true }).waitFor()
@@ -112,9 +116,11 @@ export function verifyExternalGroups({ driver, repo, tempDir, port, website, ste
   driver.step(verifyLiveIconAndSelection, { group, name })
   const refs = cli(['all-view', 'list']).data.filter(x => x.sourceItemId === item.id)
   if (refs.length !== 2 || new Set(refs.map(x => x.groupId)).size !== 2) throw new Error('按组选图覆盖了其他分组')
-  steps.push('cli-live-refresh', 'all-selection-isolated')
+  const containerName = '联调夹-01'
+  cli(['container', 'add', '-c', 'all', '-g', group, '-n', containerName])
+  steps.push('cli-live-refresh', 'all-selection-isolated', 'all-container-created')
   reload()
-  driver.step(verifyRestoredAndDisable, { group, name, port })
+  driver.step(verifyRestoredAndDisable, { group, name, containerName, port })
   cli(['health'], 3)
   steps.push('all-group-restored', 'external-settings-disabled')
 }

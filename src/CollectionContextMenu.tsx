@@ -144,13 +144,14 @@ function DesktopBlankMenuItems(props: {
   onCreateItem(): void
 }) {
   const actionDisabled = props.busy || !props.canEdit || props.isAllView
+  const containerDisabled = props.busy || !props.canEdit || !props.canCreateContainer
   return (
     <React.Fragment>
       <MenuItem onClick={props.onCreateItem} disabled={actionDisabled}>
         <ListItemIcon><AddRoundedIcon fontSize="small" /></ListItemIcon>
         <ListItemText>新建</ListItemText>
       </MenuItem>
-      <MenuItem onClick={props.onCreateContainer} disabled={actionDisabled || !props.canCreateContainer}>
+      <MenuItem onClick={props.onCreateContainer} disabled={containerDisabled}>
         <ListItemIcon><Inventory2RoundedIcon fontSize="small" /></ListItemIcon>
         <ListItemText>新建收纳夹</ListItemText>
       </MenuItem>
@@ -201,15 +202,15 @@ function DesktopEntryMenuItems(props: {
         <ListItemText>打开</ListItemText>
       </MenuItem>
       {item ? <ItemEditMenuItem item={item} isAllView={props.isAllView} onEdit={props.onEdit} /> : null}
-      {container && !props.isAllView ? <MenuItem onClick={() => props.onEditContainer(container)}>
+      {container ? <MenuItem onClick={() => props.onEditContainer(container)}>
         <ListItemIcon><Inventory2RoundedIcon fontSize="small" /></ListItemIcon>
         <ListItemText>编辑收纳夹</ListItemText>
       </MenuItem> : null}
       {item ? <ItemGroupTransferControls busy={props.busy} groups={props.groups} item={item} onCopyToGroup={props.onCopyToGroup} onMoveToGroup={props.onMoveToGroup} /> : null}
-      {item ? <ItemContainerControl doc={props.doc} item={item} isAllView={props.isAllView} onMoveToContainer={props.onMoveToContainer} /> : null}
+      {item ? <ItemContainerControl doc={props.doc} item={item} onMoveToContainer={props.onMoveToContainer} /> : null}
       <MenuItem onClick={() => props.onDelete(props.entry)} sx={{ color: 'error.main' }}>
         <ListItemIcon><DeleteOutlineRoundedIcon fontSize="small" color="error" /></ListItemIcon>
-        <ListItemText>{props.isAllView ? '从当前分组移除' : '删除'}</ListItemText>
+        <ListItemText>{props.isAllView && props.entry.kind === 'item' ? '从当前分组移除' : '删除'}</ListItemText>
       </MenuItem>
     </React.Fragment>
   )
@@ -239,15 +240,15 @@ function ContainerItemMenuItems(props: {
         <ListItemText>打开</ListItemText>
       </MenuItem>
       <ItemEditMenuItem item={props.item} isAllView={props.isAllView} onEdit={props.onEdit} />
-      {!props.isAllView ? <MenuItem onClick={() => props.onRemoveFromContainer(props.item)}>
+      <MenuItem onClick={() => props.onRemoveFromContainer(props.item)}>
         <ListItemIcon><LogoutRoundedIcon fontSize="small" /></ListItemIcon>
         <ListItemText>移出到桌面</ListItemText>
-      </MenuItem> : null}
-      <ItemContainerControl doc={props.doc} item={props.item} isAllView={props.isAllView} onMoveToContainer={props.onMoveToContainer} />
+      </MenuItem>
+      <ItemContainerControl doc={props.doc} item={props.item} onMoveToContainer={props.onMoveToContainer} />
       <ItemGroupTransferControls busy={props.busy} groups={props.groups} item={props.item} onCopyToGroup={props.onCopyToGroup} onMoveToGroup={props.onMoveToGroup} />
       <MenuItem onClick={() => props.onDelete(props.item)} sx={{ color: 'error.main' }}>
         <ListItemIcon><DeleteOutlineRoundedIcon fontSize="small" color="error" /></ListItemIcon>
-        <ListItemText>删除</ListItemText>
+        <ListItemText>{props.isAllView ? '从当前分组移除' : '删除'}</ListItemText>
       </MenuItem>
     </React.Fragment>
   )
@@ -303,11 +304,9 @@ function ItemGroupTransferControls(props: {
 
 function ItemContainerControl(props: {
   doc: CategoryWorkspaceView
-  isAllView: boolean
   item: CollectionItem
   onMoveToContainer(item: CollectionItem, containerId: string): void
 }) {
-  if (props.isAllView) return null
   const containers = props.doc.containers.filter(current => current.groupId === props.item.groupId)
   return (
     <Box sx={{ px: 2, py: 1, minWidth: 220 }}>

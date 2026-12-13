@@ -100,3 +100,89 @@ func TestCallAndOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestShortFlagsTerminatorForceAndHumanOutput(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "settings.json")
+	key := strings.Repeat("m", 32)
+	var seenQueries []string
+	var seenMoveVersion string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/category/list":
+			_ = json.NewEncoder(w).Encode(control.Reply{OK: true, Operation: "category/list", Version: "abcdef1234567890", Data: []string{"all", "url", "file", "folder"}})
+		case "/api/v1/item/search":
+			q := r.URL.Query().Get("query")
+			seenQueries = append(seenQueries, q)
+			_ = json.NewEncoder(w).Encode(control.Reply{OK: true, Operation: "item/search", Version: "abcdef1234567890", Data: []map[string]any{
+				{"id": "it1", "name": "演示", "groupId": "g1", "groupName": "资源", "containerId": "c1", "containerName": "教程", "target": map[string]any{"kind": "url", "url": "https://example.com"}},
+			}})
+		case "/api/v1/container/get":
+			_ = json.NewEncoder(w).Encode(control.Reply{OK: true, Operation: "container/get", Category: "url", ID: "c1", Version: "abcdef1234567890", Data: map[string]any{
+				"container": map[string]any{"id": "c1", "name": "教程", "categoryId": "url", "groupId": "g1", "groupName": "资源", "itemCount": 1},
+				"items": []map[string]any{
+					{"id": "it1", "name": "演示", "groupId": "g1", "groupName": "资源", "containerId": "c1", "containerName": "教程", "target": map[string]any{"kind": "url", "url": "https://example.com"}},
+				},
+			}})
+		case "/api/v1/item/move":
+			var a control.Args
+			_ = json.NewDecoder(r.Body).Decode(&a)
+			seenMoveVersion = a["expected-version"]
+			_ = json.NewEncoder(w).Encode(control.Reply{OK: true, Operation: "item/move", Category: "url", ID: "it1,it2", Version: "nextver12345678", Data: map[string]any{"status": "saved", "count": 2}})
+		case "/api/v1/all-view/copy-group":
+			_ = json.NewEncoder(w).Encode(control.Reply{OK: true, Operation: "all-view/copy-group", Category: "all", ID: "g-all", Version: "nextver12345678", Data: map[string]any{
+				"group": map[string]any{"id": "g-all", "name": "资源"}, "createdGroup": true, "containersCreated": 1, "containersReused": 0, "itemsAdded": 3, "itemsSkipped": 0,
+			}})
+		default:
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	port := strings.TrimPrefix(server.URL, "http://127.0.0.1:")
+	base := []string{"--config", configPath, "--port", port, "--key", key}
+
+	// guide <topic> --help works instead of returning unknown command.
+	guideHelp := invoke(t, success, "", "guide", "group", "--help")
+	if !strings.Contains(guideHelp, "all-view copy-group") {
+		t.Fatalf("unexpected guide help: %s", guideHelp)
+	}
+	// item search --help mentions positional keyword.
+	searchHelp := invoke(t, success, "", "item", "search", "--help")
+	if !strings.Contains(searchHelp, "[<关键词> | --query <值>]") {
+		t.Fatalf("search help missing positional usage: %s", searchHelp)
+	}
+	// -- terminator allows -api and --json as search terms without toggling JSON mode.
+	out1 := invoke(t, success, "", append(base, "item", "search", "--", "-api")...)
+	out2 := invoke(t, success, "", append(base, "item", "search", "--", "--json")...)
+	if strings.HasPrefix(strings.TrimSpace(out2), "{") {
+		t.Fatalf("-- --json unexpectedly enabled JSON output: %s", out2)
+	}
+	// Multi-word positional search.
+	invoke(t, success, "", append(base, "item", "search", "ai", "3d")...)
+	if len(seenQueries) != 3 || seenQueries[0] != "-api" || seenQueries[1] != "--json" || seenQueries[2] != "ai 3d" {
+		t.Fatalf("unexpected queries: %#v", seenQueries)
+	}
+	// Human output displays groupName and containerName.
+	if !strings.Contains(out1, "组:资源(g1)") || !strings.Contains(out1, "夹:教程(c1)") {
+		t.Fatalf("missing group/container labels: %s", out1)
+	}
+	// container get renders structured Chinese view, not a raw JSON blob.
+	boxOut := invoke(t, success, "", append(base, "container", "get", "-i", "教程")...)
+	if strings.Contains(boxOut, `{"container":`) || !strings.Contains(boxOut, "收纳夹：教程 (c1)") || !strings.Contains(boxOut, "成员:1") {
+		t.Fatalf("bad container get output: %s", boxOut)
+	}
+	// Short flags + --force fetches version automatically.
+	moveOut := invoke(t, success, "", append(base, "item", "move", "-c", "url", "-i", "it1,it2", "-g", "资源", "-f")...)
+	if seenMoveVersion != "abcdef1234567890" || !strings.Contains(moveOut, "共处理 2 条") {
+		t.Fatalf("force move failed: ver=%s out=%s", seenMoveVersion, moveOut)
+	}
+	// --force + --expected-version together rejected.
+	errOut := invoke(t, usageError, "", append(base, "item", "move", "-c", "url", "-i", "it1", "-g", "资源", "-f", "-e", "abcdef12")...)
+	if strings.Contains(errOut, "  ：") || !strings.Contains(errOut, "不能同时指定 --force 和 --expected-version") {
+		t.Fatalf("unexpected error output: %s", errOut)
+	}
+	// all-view copy-group human summary.
+	cgOut := invoke(t, success, "", append(base, "all-view", "copy-group", "-s", "url", "--source-group", "资源")...)
+	if !strings.Contains(cgOut, "目标分组：资源 (g-all) [新建]") || !strings.Contains(cgOut, "收纳夹：新建 1") {
+		t.Fatalf("bad copy-group output: %s", cgOut)
+	}
+}

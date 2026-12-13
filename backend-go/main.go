@@ -33,7 +33,7 @@ import (
 
 const (
 	dataSchemaVersion         = 1
-	dataVersion               = 10
+	dataVersion               = 11
 	dataFile                  = "data.json"
 	metaFile                  = "_meta.json"
 	assetsDir                 = "assets"
@@ -243,23 +243,27 @@ type desktopStateInput struct {
 }
 
 type allViewItemReference struct {
-	GroupID    string            `json:"groupId"`
-	CategoryID string            `json:"categoryId"`
-	ItemID     string            `json:"itemId"`
-	PageOrder  int64             `json:"pageOrder"`
-	Layout     *folderGridLayout `json:"layout,omitempty"`
+	GroupID         string            `json:"groupId"`
+	CategoryID      string            `json:"categoryId"`
+	ItemID          string            `json:"itemId"`
+	PageOrder       int64             `json:"pageOrder"`
+	ContainerID     string            `json:"containerId,omitempty"`
+	Layout          *folderGridLayout `json:"layout,omitempty"`
+	ContainerLayout *folderGridLayout `json:"containerLayout,omitempty"`
 }
 
 type allCategoryView struct {
-	Groups  []collectionGroup      `json:"groups"`
-	Items   []allViewItemReference `json:"items"`
-	Desktop desktopState           `json:"desktop"`
+	Groups     []collectionGroup      `json:"groups"`
+	Items      []allViewItemReference `json:"items"`
+	Containers []desktopContainer     `json:"containers"`
+	Desktop    desktopState           `json:"desktop"`
 }
 
 type allCategoryViewInput struct {
-	Groups  *[]collectionGroup      `json:"groups"`
-	Items   *[]allViewItemReference `json:"items"`
-	Desktop *desktopStateInput      `json:"desktop"`
+	Groups     *[]collectionGroup      `json:"groups"`
+	Items      *[]allViewItemReference `json:"items"`
+	Containers *[]desktopContainer     `json:"containers"`
+	Desktop    *desktopStateInput      `json:"desktop"`
 }
 
 type foldersUIState struct {
@@ -1492,10 +1496,13 @@ func applyDesktopLayouts(doc collectionsDoc, payload desktopLayoutSavePayload) (
 }
 
 func (svc *service) addCollectionContainer(categoryID string, payload desktopContainer) (categoryWorkspaceView, error) {
-	return svc.updateWorkspace(categoryID, func(workspace *categoryWorkspace) error {
+	return svc.updateViewWorkspace(categoryID, func(workspace *categoryWorkspace) error {
 		container, err := normalizeDesktopContainer(payload, workspace.Groups, true)
 		if err != nil {
 			return err
+		}
+		if strings.TrimSpace(payload.ID) == "" && hasContainer(workspace.Containers, container.ID) {
+			container.ID = uniqueContainerID(workspace.Containers, time.Now().UnixMilli())
 		}
 		for _, current := range workspace.Containers {
 			if current.ID == container.ID {
@@ -1509,7 +1516,7 @@ func (svc *service) addCollectionContainer(categoryID string, payload desktopCon
 }
 
 func (svc *service) updateCollectionContainer(categoryID string, payload desktopContainer) (categoryWorkspaceView, error) {
-	return svc.updateWorkspace(categoryID, func(workspace *categoryWorkspace) error {
+	return svc.updateViewWorkspace(categoryID, func(workspace *categoryWorkspace) error {
 		container, err := normalizeDesktopContainer(payload, workspace.Groups, false)
 		if err != nil {
 			return err
@@ -1533,7 +1540,7 @@ func (svc *service) updateCollectionContainer(categoryID string, payload desktop
 }
 
 func (svc *service) removeCollectionContainer(categoryID string, id string) (categoryWorkspaceView, error) {
-	return svc.updateWorkspace(categoryID, func(workspace *categoryWorkspace) error {
+	return svc.updateViewWorkspace(categoryID, func(workspace *categoryWorkspace) error {
 		id = strings.TrimSpace(id)
 		if id == "" {
 			return errors.New("container id is required")
@@ -1566,7 +1573,7 @@ func (svc *service) removeCollectionContainer(categoryID string, id string) (cat
 }
 
 func (svc *service) createCollectionContainerFromItems(payload categoryCreateContainerFromItemsPayload) (categoryWorkspaceView, error) {
-	return svc.updateWorkspace(payload.CategoryID, func(workspace *categoryWorkspace) error {
+	return svc.updateViewWorkspace(payload.CategoryID, func(workspace *categoryWorkspace) error {
 		doc := workspaceDoc(*workspace)
 		view, err := createContainerFromItemsInDoc(doc, createContainerFromItemsPayload{SourceItemID: payload.SourceItemID, TargetItemID: payload.TargetItemID, Layout: payload.Layout})
 		if err != nil {
@@ -1646,7 +1653,7 @@ func (svc *service) saveCollectionItemContainer(categoryID string, ids []string,
 	if len(ids) == 0 {
 		return svc.readWorkspaceView(categoryID)
 	}
-	return svc.updateWorkspace(categoryID, func(workspace *categoryWorkspace) error {
+	return svc.updateViewWorkspace(categoryID, func(workspace *categoryWorkspace) error {
 		doc := workspaceDoc(*workspace)
 		view, err := saveItemContainerInDoc(doc, ids, containerID)
 		if err != nil {
@@ -1702,7 +1709,7 @@ func saveItemContainerInDoc(doc collectionsDoc, ids []string, containerID string
 }
 
 func (svc *service) placeCollectionContainerItems(payload categoryContainerItemsPlacement) (categoryWorkspaceView, error) {
-	return svc.updateWorkspace(payload.CategoryID, func(workspace *categoryWorkspace) error {
+	return svc.updateViewWorkspace(payload.CategoryID, func(workspace *categoryWorkspace) error {
 		doc := workspaceDoc(*workspace)
 		view, err := placeContainerItemsInDoc(doc, containerItemsPlacement{ContainerID: payload.ContainerID, MovedID: payload.MovedID, Items: payload.Items})
 		if err != nil {
@@ -1786,7 +1793,7 @@ func placeContainerItemsInDoc(doc collectionsDoc, payload containerItemsPlacemen
 }
 
 func (svc *service) extractCollectionContainerItemToDesktop(payload categoryExtractContainerItemToDesktopPayload) (categoryWorkspaceView, error) {
-	return svc.updateWorkspace(payload.CategoryID, func(workspace *categoryWorkspace) error {
+	return svc.updateViewWorkspace(payload.CategoryID, func(workspace *categoryWorkspace) error {
 		doc := workspaceDoc(*workspace)
 		view, err := extractContainerItemToDesktopInDoc(doc, extractContainerItemToDesktopPayload{ContainerID: payload.ContainerID, ItemID: payload.ItemID, Items: payload.Items})
 		if err != nil {
@@ -2269,7 +2276,7 @@ func defaultCategoryWorkspace(id string) categoryWorkspace {
 }
 
 func defaultAllCategoryView() allCategoryView {
-	return allCategoryView{Groups: defaultAllGroups(), Items: []allViewItemReference{}, Desktop: desktopState{IconLayout: defaultDesktopIconLayout()}}
+	return allCategoryView{Groups: defaultAllGroups(), Items: []allViewItemReference{}, Containers: []desktopContainer{}, Desktop: desktopState{IconLayout: defaultDesktopIconLayout()}}
 }
 
 func decodeCurrentCollectionsDoc(payload []byte) (collectionsDoc, error) {
@@ -2341,7 +2348,11 @@ func decodeVersionedCollectionsDoc(payload []byte, version int) (collectionsDoc,
 		UIState:          uiState,
 		UpdatedAt:        updatedAt,
 	}
-	return normalizeCollectionsDoc(doc)
+	categoryOrder, err := normalizeViewCategoryOrder(doc.CategoryOrder)
+	if err != nil {
+		return collectionsDoc{}, err
+	}
+	return normalizeCollectionsDocWithOrder(doc, categoryOrder, version)
 }
 
 func decodeUIState(input foldersUIStateInput) (foldersUIState, error) {
@@ -2385,7 +2396,16 @@ func decodeAllCategoryView(input allCategoryViewInput, version int) (allCategory
 		}
 		groups = *input.Groups
 	}
-	return allCategoryView{Groups: groups, Items: items, Desktop: desktop}, nil
+	var containers []desktopContainer
+	if version < 11 {
+		containers = []desktopContainer{}
+	} else {
+		if input.Containers == nil {
+			return allCategoryView{}, errors.New("collections data allView.containers is required")
+		}
+		containers = *input.Containers
+	}
+	return allCategoryView{Groups: groups, Items: items, Containers: containers, Desktop: desktop}, nil
 }
 
 func decodeCategoryWorkspace(input categoryWorkspaceInput) (categoryWorkspace, error) {

@@ -120,8 +120,8 @@ func TestEnsureReadyMigratesLegacyFlatWorkspaceToCategories(t *testing.T) {
 
 	state := readJSONMap(t, filepath.Join(svc.dataDir, migrationStateFile))
 	applied := state["applied"].([]any)
-	if len(applied) != 6 {
-		t.Fatalf("expected six migration records, got %#v", applied)
+	if len(applied) != 7 {
+		t.Fatalf("expected seven migration records, got %#v", applied)
 	}
 	entry := applied[0].(map[string]any)
 	if entry["id"] != "2026-05-12-folders-data-v4-to-v5" || int(entry["fromVersion"].(float64)) != 4 || int(entry["toVersion"].(float64)) != 5 {
@@ -147,10 +147,14 @@ func TestEnsureReadyMigratesLegacyFlatWorkspaceToCategories(t *testing.T) {
 	if entry["id"] != allViewGroupsMigration().ID || int(entry["fromVersion"].(float64)) != 9 || int(entry["toVersion"].(float64)) != 10 {
 		t.Fatalf("unexpected all view group migration entry: %#v", entry)
 	}
+	entry = applied[6].(map[string]any)
+	if entry["id"] != allViewContainersMigration().ID || int(entry["fromVersion"].(float64)) != 10 || int(entry["toVersion"].(float64)) != 11 {
+		t.Fatalf("unexpected all view container migration entry: %#v", entry)
+	}
 	if doc.UIState.ActiveCategoryID != "all" || doc.UIState.GroupIDByCategory["folder"] != defaultGroupID || doc.UIState.GroupIDByCategory["all"] != defaultGroupID {
 		t.Fatalf("unexpected migrated ui state: %#v", doc.UIState)
 	}
-	assertRecoveryPackageCount(t, svc, 6)
+	assertRecoveryPackageCount(t, svc, 7)
 	if health := svc.health(); !health.Data.OK {
 		t.Fatalf("expected healthy migrated data: %#v", health)
 	}
@@ -167,10 +171,10 @@ func TestRunMigrationsIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := readJSONMap(t, filepath.Join(svc.dataDir, migrationStateFile))
-	if applied := state["applied"].([]any); len(applied) != 6 {
+	if applied := state["applied"].([]any); len(applied) != 7 {
 		t.Fatalf("migration should apply once, got %#v", applied)
 	}
-	assertRecoveryPackageCount(t, svc, 6)
+	assertRecoveryPackageCount(t, svc, 7)
 }
 
 func TestEnsureReadyRejectsNewerDataVersion(t *testing.T) {

@@ -18,78 +18,196 @@ type invocation struct {
 	configPath string
 	json       bool
 	help       bool
+	force      bool
 }
+
+var shortFlags = map[string]string{
+	"-c": "category",
+	"-g": "group",
+	"-i": "id",
+	"-n": "name",
+	"-u": "url",
+	"-p": "path",
+	"-q": "query",
+	"-k": "container",
+	"-s": "source",
+	"-e": "expected-version",
+}
+
+var fileSupportedFields = []string{"key", "name", "query", "path", "url", "order", "container", "source-group"}
 
 // Global options can occur before or after the operation. Reject duplicate and unknown arguments.
 func parse(argv []string, stdin io.Reader) (invocation, error) {
-	in := invocation{args: control.Args{}, json: slices.Contains(argv, "--json")}
+	in := invocation{args: control.Args{}, json: wantsJSON(argv)}
 	usedStdin := false
+	endOfFlags := false
 	for i := 0; i < len(argv); i++ {
 		arg := argv[i]
-		switch arg {
-		case "--json":
+		if endOfFlags {
+			in.words = append(in.words, arg)
 			continue
-		case "--help", "-h":
-			in.help = true
+		}
+		if arg == "--" {
+			endOfFlags = true
 			continue
-		case "--version", "-v":
-			in.words = append(in.words, "version")
+		}
+		if consumed := consumeBoolFlag(&in, arg); consumed {
 			continue
 		}
 		if !strings.HasPrefix(arg, "-") {
 			in.words = append(in.words, arg)
 			continue
 		}
-		if !strings.HasPrefix(arg, "--") {
-			return in, fmt.Errorf("不支持 %s", arg)
+		key, value, nextIdx, err := parseOptionToken(argv, i)
+		if err != nil {
+			return in, err
 		}
-		key, value, inline := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
-		if !inline {
-			if i+1 >= len(argv) || strings.HasPrefix(argv[i+1], "--") {
-				return in, fmt.Errorf("--%s 缺少值", key)
-			}
-			i++
-			value = argv[i]
+		i = nextIdx
+		if err := assignOption(&in, key, value, stdin, &usedStdin); err != nil {
+			return in, err
 		}
-		if value == "" {
-			return in, fmt.Errorf("--%s 不能为空", key)
-		}
-		if key == "config" {
-			if in.configPath != "" {
-				return in, errors.New("--config 重复")
-			}
-			in.configPath = value
-			continue
-		}
-		if field, file := strings.CutSuffix(key, "-file"); file {
-			if !slices.Contains([]string{"key", "name", "query", "path", "url", "order"}, field) {
-				return in, fmt.Errorf("不支持 --%s", key)
-			}
-			if value == "-" {
-				if usedStdin {
-					return in, errors.New("一次只能从 stdin 读取一个字段")
-				}
-				usedStdin = true
-			}
-			text, err := readText(value, stdin)
-			if err != nil {
-				return in, fmt.Errorf("--%s: %w", key, err)
-			}
-			key, value = field, text
-		}
-		if _, exists := in.args[key]; exists {
-			return in, fmt.Errorf("--%s 重复", key)
-		}
-		in.args[key] = value
 	}
-	if len(in.words) == 3 && in.words[0] == "item" && in.words[1] == "search" {
+	if len(in.words) >= 3 && in.words[0] == "item" && in.words[1] == "search" {
 		if _, exists := in.args["query"]; exists {
 			return in, errors.New("搜索词重复")
 		}
-		in.args["query"] = in.words[2]
+		in.args["query"] = strings.Join(in.words[2:], " ")
 		in.words = in.words[:2]
 	}
 	return in, nil
+}
+
+func consumeBoolFlag(in *invocation, arg string) bool {
+	switch arg {
+	case "--json", "-j":
+		in.json = true
+		return true
+	case "--help", "-h":
+		in.help = true
+		return true
+	case "--version", "-v":
+		in.words = append(in.words, "version")
+		return true
+	case "--force", "-f":
+		in.force = true
+		return true
+	default:
+		return false
+	}
+}
+
+func wantsJSON(argv []string) bool {
+	for i := 0; i < len(argv); i++ {
+		arg := argv[i]
+		if arg == "--" {
+			return false
+		}
+		if arg == "--json" || arg == "-j" {
+			return true
+		}
+		if _, ok := shortFlags[arg]; ok {
+			i++
+			continue
+		}
+		if strings.HasPrefix(arg, "--") && !strings.Contains(arg, "=") && !isBoolFlag(arg) {
+			i++
+		}
+	}
+	return false
+}
+
+func isBoolFlag(arg string) bool {
+	switch arg {
+	case "--json", "-j", "--help", "-h", "--version", "-v", "--force", "-f":
+		return true
+	default:
+		return false
+	}
+}
+
+func parseOptionToken(argv []string, i int) (string, string, int, error) {
+	arg := argv[i]
+	if longKey, ok := shortFlags[arg]; ok {
+		if i+1 >= len(argv) || isReservedFlagToken(argv[i+1]) {
+			return "", "", i, fmt.Errorf("%s (--%s) 缺少值", arg, longKey)
+		}
+		if argv[i+1] == "" {
+			return "", "", i, fmt.Errorf("--%s 不能为空", longKey)
+		}
+		return longKey, argv[i+1], i + 1, nil
+	}
+	if !strings.HasPrefix(arg, "--") {
+		return "", "", i, fmt.Errorf("不支持 %s", arg)
+	}
+	key, value, inline := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
+	if !inline {
+		if i+1 >= len(argv) || isReservedFlagToken(argv[i+1]) {
+			return "", "", i, fmt.Errorf("--%s 缺少值", key)
+		}
+		i++
+		value = argv[i]
+	}
+	if value == "" {
+		return "", "", i, fmt.Errorf("--%s 不能为空", key)
+	}
+	return key, value, i, nil
+}
+
+func isReservedFlagToken(tok string) bool {
+	if tok == "--" || isBoolFlag(tok) {
+		return true
+	}
+	if _, ok := shortFlags[tok]; ok {
+		return true
+	}
+	if !strings.HasPrefix(tok, "--") {
+		return false
+	}
+	name, _, _ := strings.Cut(strings.TrimPrefix(tok, "--"), "=")
+	if name == "config" || name == "host" || name == "port" || name == "key" || name == "expected-version" {
+		return true
+	}
+	if field, ok := strings.CutSuffix(name, "-file"); ok && slices.Contains(fileSupportedFields, field) {
+		return true
+	}
+	for _, op := range control.Operations {
+		req, opt := op.Fields()
+		if slices.Contains(req, name) || slices.Contains(opt, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func assignOption(in *invocation, key, value string, stdin io.Reader, usedStdin *bool) error {
+	if key == "config" {
+		if in.configPath != "" {
+			return errors.New("--config 重复")
+		}
+		in.configPath = value
+		return nil
+	}
+	if field, file := strings.CutSuffix(key, "-file"); file {
+		if !slices.Contains(fileSupportedFields, field) {
+			return fmt.Errorf("不支持 --%s", key)
+		}
+		if value == "-" {
+			if *usedStdin {
+				return errors.New("一次只能从 stdin 读取一个字段")
+			}
+			*usedStdin = true
+		}
+		text, err := readText(value, stdin)
+		if err != nil {
+			return fmt.Errorf("--%s: %w", key, err)
+		}
+		key, value = field, text
+	}
+	if _, exists := in.args[key]; exists {
+		return fmt.Errorf("--%s 重复", key)
+	}
+	in.args[key] = value
+	return nil
 }
 
 func readText(path string, stdin io.Reader) (string, error) {

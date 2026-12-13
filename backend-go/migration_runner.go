@@ -151,6 +151,7 @@ func registeredMigrations() []dataMigration {
 		viewCategoryOrderMigration(),
 		uiStateMigration(),
 		allViewGroupsMigration(),
+		allViewContainersMigration(),
 	}
 }
 

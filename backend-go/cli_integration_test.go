@@ -57,4 +57,29 @@ func TestCLIWithFolders(t *testing.T) {
 	moved := call("item", "move", "--category", "all", "--id", ref.ID, "--group", "default", "--expected-version", ref.Version)
 	call("all-view", "remove", "--id", moved.ID, "--expected-version", moved.Version)
 	call("item", "get", "--category", "url", "--id", x.ID)
+
+	// New ergonomics: name addressing, direct container add, copy-group into all with container preserved, -f auto-version.
+	call("group", "add", "-c", "url", "-n", "资源")
+	call("container", "add", "-c", "url", "-g", "资源", "-n", "教程")
+	inBox := call("item", "add", "-c", "url", "-g", "资源", "-k", "教程", "-n", "手册", "-u", site.URL+"/guide")
+	waitMetadata(t, svc)
+	mirrored := call("all-view", "copy-group", "-s", "url", "--source-group", "资源")
+	allAfter, err := svc.readWorkspaceView("all")
+	if err != nil || len(allAfter.Containers) != 1 || allAfter.Containers[0].Name != "教程" {
+		t.Fatalf("copy-group did not preserve container in all: %+v %v", allAfter.Containers, err)
+	}
+	foundInAll := false
+	for _, it := range allAfter.Items {
+		if it.SourceItemID == inBox.ID && it.ContainerID == allAfter.Containers[0].ID {
+			foundInAll = true
+		}
+	}
+	if !foundInAll {
+		t.Fatalf("mirrored item not placed in all-view container: %+v", allAfter.Items)
+	}
+	call("container", "rename", "-c", "all", "-g", "资源", "-i", "教程", "-n", "全部教程", "-f")
+	srcAfter, err := svc.readWorkspaceView("url")
+	if err != nil || len(srcAfter.Containers) != 1 || srcAfter.Containers[0].Name != "教程" || mirrored.ID == "" {
+		t.Fatalf("source container unexpectedly modified: %+v %v", srcAfter.Containers, err)
+	}
 }

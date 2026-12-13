@@ -225,7 +225,6 @@ export function App() {
   const readyRef = React.useRef(false)
   const activeViewCategory = viewCategoryDefinition(activeCategoryId)
   const activeCategory = activeCategoryId === ALL_VIEW_CATEGORY_ID ? null : categoryDefinition(activeCategoryId)
-  const isAllView = activeCategoryId === ALL_VIEW_CATEGORY_ID
   const requestParams = React.useCallback((params?: Record<string, unknown>) => ({ categoryId: activeCategoryId, ...(params || {}) }), [activeCategoryId])
   const requestParamsForCategory = React.useCallback((categoryId: CollectionCategoryId, params?: Record<string, unknown>) => ({ categoryId, ...(params || {}) }), [])
   const cancelWebIconDiscovery = React.useCallback(() => {
@@ -507,7 +506,6 @@ export function App() {
   }
 
   function openAddContainer() {
-    if (isAllView) return
     if (!resolveGroupSelection(doc, groupId)) { showToast('请先创建分组，再添加收纳夹', 'error'); return }
     setEditingContainer(null)
     setContainerForm({ ...EMPTY_CONTAINER_FORM })
@@ -515,7 +513,6 @@ export function App() {
   }
 
   function openEditContainer(container: CollectionContainer) {
-    if (isAllView) return
     setEditingContainer(container)
     setContainerForm({ id: container.id, name: container.name })
     setContainerEditorOpen(true)
@@ -699,7 +696,7 @@ export function App() {
   }
 
   async function saveItemContainer(ids: string[], containerId: string) {
-    if (!client || isAllView || !ids.length) return
+    if (!client || !ids.length) return
     setBusy(true)
     try { setDoc(await client.request<CategoryWorkspaceView>('collections.items.container.save', requestParams({ ids, containerId }))); setContextMenu(null) }
     catch (e) { showToast(errorMessage(e, '移动到收纳夹失败'), 'error') }
@@ -707,7 +704,7 @@ export function App() {
   }
 
   async function createContainerFromItems(sourceItemId: string, targetItemId: string, layout: NonNullable<CollectionItem['layout']>) {
-    if (!client || isAllView) return
+    if (!client) return
     setBusy(true)
     try {
       const nextDoc = await client.request<CategoryWorkspaceView>('collections.containers.create-from-items', requestParams({ sourceItemId, targetItemId, layout }))
@@ -1116,7 +1113,7 @@ export function App() {
   }
 
   async function saveContainer() {
-    if (!client || isAllView) return
+    if (!client) return
     const name = containerForm.name.trim()
     if (!name) { showToast('收纳夹名称不能为空', 'error'); return }
     setBusy(true)
@@ -1143,7 +1140,7 @@ export function App() {
   }
 
   async function renameContainer(container: CollectionContainer, name: string) {
-    if (!client || isAllView) throw new Error('当前视图不支持重命名收纳夹')
+    if (!client) throw new Error('后台未连接，无法重命名收纳夹')
     const nextName = name.trim()
     if (!nextName) throw new Error('收纳夹名称不能为空')
     if (nextName === container.name) return
@@ -1167,7 +1164,7 @@ export function App() {
   }
 
   async function removeContainer(container: CollectionContainer) {
-    if (!client || isAllView) return
+    if (!client) return
     setBusy(true)
     try { setDoc(await client.request<CategoryWorkspaceView>('collections.containers.remove', requestParams({ id: container.id }))); setConfirm(null); setContainerView(null); setContextMenu(null) }
     catch (e) { showToast(errorMessage(e, '删除收纳夹失败'), 'error') }
@@ -1514,7 +1511,7 @@ export function App() {
       <CollectionContextMenu
         onMetadata={setMetadataIntent}
         busy={busy}
-        canCreateContainer={!isAllView && Boolean(selectedGroup)}
+        canCreateContainer={Boolean(selectedGroup)}
         canEdit={phase === 'ready'}
         menu={contextMenu}
         groups={doc.groups}
@@ -1761,7 +1758,7 @@ function TopBar(props: {
       <Stack direction="row" spacing={1} alignItems="center" sx={{ justifySelf: { xs: 'stretch', md: 'end' }, flexWrap: 'wrap', rowGap: 1 }}>
         {isAllView ? <Button variant="contained" startIcon={<AppsRoundedIcon />} onClick={props.onOpenAllViewSelector} disabled={!canEdit || props.busy || !props.selectedGroup}>选择图标</Button> : null}
         {!isAllView ? <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={props.onAdd} disabled={!canEdit || props.busy}>新增</Button> : null}
-        {!isAllView ? <Button variant="text" startIcon={<Inventory2RoundedIcon />} onClick={props.onAddContainer} disabled={!canEdit || props.busy || !props.selectedGroup}>收纳夹</Button> : null}
+        <Button variant="text" startIcon={<Inventory2RoundedIcon />} onClick={props.onAddContainer} disabled={!canEdit || props.busy || !props.selectedGroup}>收纳夹</Button>
         <Button
           variant="text"
           startIcon={props.selectedGroup ? <EditRoundedIcon /> : <CreateNewFolderRoundedIcon />}

@@ -82,7 +82,7 @@ export function createDefaultDataDoc({ dataSchemaVersion, dataVersion, updatedAt
     activeCategoryId: 'folder',
     categoryOrder: [...VIEW_CATEGORY_ORDER],
     categories,
-    allView: { groups: [{ id: DEFAULT_GROUP_ID, name: '全部' }], items: [], desktop: { iconLayout: defaultIconLayout() } },
+    allView: { groups: [{ id: DEFAULT_GROUP_ID, name: '全部' }], items: [], containers: [], desktop: { iconLayout: defaultIconLayout() } },
     uiState: {
       activeCategoryId: 'all',
       groupIdByCategory: {

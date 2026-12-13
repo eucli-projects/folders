@@ -11,6 +11,7 @@
 // 所有等待都是带上限超时的条件轮询，绝不盲目 sleep；finally 必关闭无头浏览器。
 
 import { verifyExternalGroups } from './external-groups.mjs'
+import { verifyKeyboardNavigation, verifyKeyboardOriginPersisted } from './keyboard-nav.mjs'
 import { verifyToastGeometry } from './toast.mjs'
 import { customAndRefresh, pasteURLs } from './metadata.mjs'
 import { spawn, spawnSync } from 'node:child_process'
@@ -636,6 +637,15 @@ async function runInner() {
     report.steps.push('toast-position-stable', 'toast-progress-in-place', 'toast-auto-dismiss')
     mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '悬浮反馈异常收集器')))
     log('悬浮提示原位更新、进度总数、自动消失、焦点和网格坐标不变通过')
+    driver.step(verifyKeyboardNavigation)
+    mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '键盘导航异常收集器')))
+    driver.run(['reload'])
+    driver.evaluate(INSTALL_ERROR_LISTENERS, '键盘导航重载后异常监听器')
+    await driver.waitReady('键盘导航重载后主界面就绪')
+    driver.step(verifyKeyboardOriginPersisted)
+    report.steps.push('keyboard-nav-desktop', 'keyboard-nav-container', 'keyboard-nav-origin-persisted')
+    mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '键盘导航持久化异常收集器')))
+    log('桌面/收纳夹方向键选中、空格打开与四角起点持久化通过')
     report.screenshotBytes = driver.screenshot(SCREENSHOT_FILE)
 
     if (report.consoleErrors.length || report.pageErrors.length || report.rejections.length) {

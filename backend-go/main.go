@@ -41,6 +41,7 @@ const (
 	wallpaperAssetsDir        = "wallpapers"
 	defaultGroupID            = "default"
 	defaultCategoryID         = "folder"
+	defaultKeyboardNavOrigin  = "top-left"
 	maxLayoutCoord            = 2000
 	maxIconAssetBytes         = 12 * 1024 * 1024
 	maxDataURLAssetBytes      = maxIconAssetBytes
@@ -269,11 +270,13 @@ type allCategoryViewInput struct {
 type foldersUIState struct {
 	ActiveCategoryID  string            `json:"activeCategoryId"`
 	GroupIDByCategory map[string]string `json:"groupIdByCategory"`
+	KeyboardNavOrigin string            `json:"keyboardNavOrigin,omitempty"`
 }
 
 type foldersUIStateInput struct {
 	ActiveCategoryID  *string            `json:"activeCategoryId"`
 	GroupIDByCategory *map[string]string `json:"groupIdByCategory"`
+	KeyboardNavOrigin *string            `json:"keyboardNavOrigin"`
 }
 
 type categoryWorkspace struct {
@@ -942,6 +945,9 @@ func (svc *service) saveUIState(raw foldersUIState) (foldersUIState, error) {
 	if err != nil {
 		return foldersUIState{}, err
 	}
+	if strings.TrimSpace(raw.KeyboardNavOrigin) == "" && doc.UIState.KeyboardNavOrigin != "" {
+		raw.KeyboardNavOrigin = doc.UIState.KeyboardNavOrigin
+	}
 	next, err := normalizeUIState(raw, doc.Categories, doc.AllView.Groups)
 	if err != nil {
 		return foldersUIState{}, err
@@ -1185,7 +1191,26 @@ func normalizeUIState(raw foldersUIState, categories []categoryWorkspace, allGro
 			return foldersUIState{}, fmt.Errorf("uiState group is required for category: %s", categoryID)
 		}
 	}
-	return foldersUIState{ActiveCategoryID: activeCategoryID, GroupIDByCategory: groupIDByCategory}, nil
+	keyboardNavOrigin, err := normalizeKeyboardNavOrigin(raw.KeyboardNavOrigin)
+	if err != nil {
+		return foldersUIState{}, err
+	}
+	return foldersUIState{ActiveCategoryID: activeCategoryID, GroupIDByCategory: groupIDByCategory, KeyboardNavOrigin: keyboardNavOrigin}, nil
+}
+
+func normalizeKeyboardNavOrigin(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "top-left":
+		return defaultKeyboardNavOrigin, nil
+	case "top-right":
+		return "top-right", nil
+	case "bottom-left":
+		return "bottom-left", nil
+	case "bottom-right":
+		return "bottom-right", nil
+	default:
+		return "", fmt.Errorf("uiState keyboardNavOrigin is invalid: %s", strings.TrimSpace(raw))
+	}
 }
 
 func viewHasNoGroups(categoryID string, workspaceByCategory map[string]categoryWorkspace) bool {
@@ -1194,7 +1219,7 @@ func viewHasNoGroups(categoryID string, workspaceByCategory map[string]categoryW
 }
 
 func uiStateWithWorkspaceSelection(raw foldersUIState, workspace categoryWorkspace) (foldersUIState, error) {
-	next := foldersUIState{ActiveCategoryID: raw.ActiveCategoryID, GroupIDByCategory: map[string]string{}}
+	next := foldersUIState{ActiveCategoryID: raw.ActiveCategoryID, GroupIDByCategory: map[string]string{}, KeyboardNavOrigin: raw.KeyboardNavOrigin}
 	for categoryID, groupID := range raw.GroupIDByCategory {
 		next.GroupIDByCategory[categoryID] = groupID
 	}
@@ -2256,7 +2281,7 @@ func defaultCollectionsDoc() collectionsDoc {
 }
 
 func defaultUIState(categories []categoryWorkspace) foldersUIState {
-	return foldersUIState{ActiveCategoryID: "all", GroupIDByCategory: defaultGroupIDByCategory(categories)}
+	return foldersUIState{ActiveCategoryID: "all", GroupIDByCategory: defaultGroupIDByCategory(categories), KeyboardNavOrigin: defaultKeyboardNavOrigin}
 }
 
 func defaultGroupIDByCategory(categories []categoryWorkspace) map[string]string {
@@ -2362,7 +2387,11 @@ func decodeUIState(input foldersUIStateInput) (foldersUIState, error) {
 	if input.GroupIDByCategory == nil {
 		return foldersUIState{}, errors.New("collections data uiState.groupIdByCategory is required")
 	}
-	return foldersUIState{ActiveCategoryID: *input.ActiveCategoryID, GroupIDByCategory: *input.GroupIDByCategory}, nil
+	keyboardNavOrigin := ""
+	if input.KeyboardNavOrigin != nil {
+		keyboardNavOrigin = *input.KeyboardNavOrigin
+	}
+	return foldersUIState{ActiveCategoryID: *input.ActiveCategoryID, GroupIDByCategory: *input.GroupIDByCategory, KeyboardNavOrigin: keyboardNavOrigin}, nil
 }
 
 func decodeAllCategoryView(input allCategoryViewInput, version int) (allCategoryView, error) {

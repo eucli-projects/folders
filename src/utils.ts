@@ -11,6 +11,7 @@ export const DEFAULT_VIEW_CATEGORY_ID: CollectionViewCategoryId = ALL_VIEW_CATEG
 export const DEFAULT_UI_STATE: FoldersUiState = {
   activeCategoryId: DEFAULT_VIEW_CATEGORY_ID,
   groupIdByCategory: { all: DEFAULT_GROUP_ID, folder: DEFAULT_GROUP_ID, url: DEFAULT_GROUP_ID, file: DEFAULT_GROUP_ID },
+  keyboardNavOrigin: 'top-left',
 }
 export const DEFAULT_LAUNCH_INFO: FwLaunchInfo = { launched: false, standalone: true, mode: 'standalone' }
 

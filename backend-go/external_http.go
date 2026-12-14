@@ -49,6 +49,12 @@ func (svc *service) externalHandler(server *http.Server) http.Handler {
 	})
 }
 
+func writeJSONResponse(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
 func readControlArgs(w http.ResponseWriter, r *http.Request) (control.Args, error) {
 	args := control.Args{}
 	if r.Method == "GET" {

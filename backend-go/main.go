@@ -365,6 +365,7 @@ type allViewItemCandidate struct {
 }
 
 type categoryOrderPayload struct {
+	CategoryID    string   `json:"categoryId,omitempty"`
 	CategoryOrder []string `json:"categoryOrder"`
 }
 
@@ -693,7 +694,7 @@ func (svc *service) dispatchWorkspaceMethod(method string, params json.RawMessag
 		if err := json.Unmarshal(params, &payload); err != nil {
 			return nil, fmt.Errorf("invalid category order payload: %w", err)
 		}
-		return svc.saveCategoryOrder(payload.CategoryOrder)
+		return svc.saveCategoryOrderForView(payload.CategoryOrder, payload.CategoryID)
 	case "collections.assets.import":
 		var payload struct {
 			Kind       string `json:"kind"`
@@ -945,10 +946,7 @@ func (svc *service) saveUIState(raw foldersUIState) (foldersUIState, error) {
 	if err != nil {
 		return foldersUIState{}, err
 	}
-	if strings.TrimSpace(raw.KeyboardNavOrigin) == "" && doc.UIState.KeyboardNavOrigin != "" {
-		raw.KeyboardNavOrigin = doc.UIState.KeyboardNavOrigin
-	}
-	next, err := normalizeUIState(raw, doc.Categories, doc.AllView.Groups)
+	next, err := reconcileUIStateForSave(raw, doc.UIState, doc.Categories, doc.AllView.Groups)
 	if err != nil {
 		return foldersUIState{}, err
 	}
@@ -997,6 +995,10 @@ func (svc *service) readDesktopWallpaperDeck() (desktopWallpaperDeck, error) {
 }
 
 func (svc *service) saveCategoryOrder(rawOrder []string) (categoryWorkspaceView, error) {
+	return svc.saveCategoryOrderForView(rawOrder, "")
+}
+
+func (svc *service) saveCategoryOrderForView(rawOrder []string, requestedCategoryID string) (categoryWorkspaceView, error) {
 	categoryOrder, err := normalizeViewCategoryOrder(rawOrder)
 	if err != nil {
 		return categoryWorkspaceView{}, err
@@ -1009,7 +1011,11 @@ func (svc *service) saveCategoryOrder(rawOrder []string) (categoryWorkspaceView,
 	if err := svc.writeCollections(doc); err != nil {
 		return categoryWorkspaceView{}, err
 	}
-	return svc.readWorkspaceView(doc.UIState.ActiveCategoryID)
+	viewCategoryID := normalizeViewCategoryID(requestedCategoryID)
+	if viewCategoryID == "" {
+		viewCategoryID = doc.UIState.ActiveCategoryID
+	}
+	return svc.readWorkspaceView(viewCategoryID)
 }
 
 func (svc *service) updateWorkspace(categoryID string, mutate func(workspace *categoryWorkspace) error) (categoryWorkspaceView, error) {
@@ -1157,6 +1163,57 @@ func normalizeViewCategoryOrder(rawOrder []string) ([]string, error) {
 		}
 	}
 	return order, nil
+}
+
+func reconcileUIStateForSave(raw foldersUIState, current foldersUIState, categories []categoryWorkspace, allGroups []collectionGroup) (foldersUIState, error) {
+	activeCategoryID := normalizeViewCategoryID(raw.ActiveCategoryID)
+	if activeCategoryID == "" {
+		return foldersUIState{}, fmt.Errorf("uiState activeCategoryId is invalid: %s", strings.TrimSpace(raw.ActiveCategoryID))
+	}
+	for categoryID := range raw.GroupIDByCategory {
+		if normalizeViewCategoryID(categoryID) == "" {
+			return foldersUIState{}, fmt.Errorf("uiState group category is invalid: %s", strings.TrimSpace(categoryID))
+		}
+	}
+	workspaceByCategory := map[string]categoryWorkspace{"all": {ID: "all", Groups: allGroups}}
+	for _, workspace := range categories {
+		workspaceByCategory[workspace.ID] = workspace
+	}
+	groupIDByCategory := make(map[string]string, len(defaultViewCategoryOrder()))
+	for _, categoryID := range defaultViewCategoryOrder() {
+		groupIDByCategory[categoryID] = resolveSavedCategoryGroupID(
+			categoryID,
+			raw.GroupIDByCategory,
+			current.GroupIDByCategory,
+			workspaceByCategory[categoryID],
+		)
+	}
+	rawOrigin := strings.TrimSpace(raw.KeyboardNavOrigin)
+	if rawOrigin == "" {
+		rawOrigin = current.KeyboardNavOrigin
+	}
+	keyboardNavOrigin, err := normalizeKeyboardNavOrigin(rawOrigin)
+	if err != nil {
+		return foldersUIState{}, err
+	}
+	return foldersUIState{
+		ActiveCategoryID:  activeCategoryID,
+		GroupIDByCategory: groupIDByCategory,
+		KeyboardNavOrigin: keyboardNavOrigin,
+	}, nil
+}
+
+func resolveSavedCategoryGroupID(categoryID string, requested map[string]string, current map[string]string, workspace categoryWorkspace) string {
+	if len(workspace.Groups) == 0 {
+		return ""
+	}
+	if candidate := safeID(requested[categoryID], 32); candidate != "" && hasGroup(workspace.Groups, candidate) {
+		return candidate
+	}
+	if candidate := safeID(current[categoryID], 32); candidate != "" && hasGroup(workspace.Groups, candidate) {
+		return candidate
+	}
+	return workspace.Groups[0].ID
 }
 
 func normalizeUIState(raw foldersUIState, categories []categoryWorkspace, allGroups []collectionGroup) (foldersUIState, error) {

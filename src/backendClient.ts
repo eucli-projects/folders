@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { createIconAssetCache, type IconAssetCache, type IconLoadPriority } from './iconAssetCache'
 import type { BackendEndpoint, DirectClient, PendingRequest, RequestOptions } from './types'
 
 const OPEN_TIMEOUT_MS = 15_000
@@ -64,6 +65,13 @@ function assetUrlWithToken(endpoint: BackendEndpoint, assetId: string): string {
   return base.toString()
 }
 
+function assetBundleUrlWithToken(endpoint: BackendEndpoint): string {
+  const base = new URL(endpoint.url.replace(/^ws:/, 'http:'))
+  base.pathname = '/assets/bundle'
+  base.searchParams.set('token', endpoint.token)
+  return base.toString()
+}
+
 function waitForOpen(ws: WebSocket) {
   return new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('后台连接超时')), OPEN_TIMEOUT_MS)
@@ -105,9 +113,14 @@ class FoldersDirectClient implements DirectClient {
   private revision = 0
   private readonly changeListeners = new Set<() => void>()
   private readonly cleanupResumeTriggers: () => void
+  private readonly iconCache: IconAssetCache
 
   constructor() {
     this.cleanupResumeTriggers = installResumeTriggers(() => this.scheduleReconnect(true))
+    this.iconCache = createIconAssetCache({
+      fetchBundle: assetIds => this.fetchIconBundle(assetIds),
+      fallbackUrl: assetId => this.assetUrl(assetId),
+    })
   }
 
   collectionsRevision = () => this.revision
@@ -116,6 +129,10 @@ class FoldersDirectClient implements DirectClient {
     this.changeListeners.add(listener)
     return () => { this.changeListeners.delete(listener) }
   }
+
+  iconCacheVersion = () => this.iconCache.version()
+
+  onIconCacheChanged = (listener: () => void) => this.iconCache.subscribe(listener)
 
   private notifyChanges() {
     this.revision++
@@ -192,11 +209,30 @@ class FoldersDirectClient implements DirectClient {
     return assetUrlWithToken(this.endpoint, assetId)
   }
 
+  iconAssetUrl = (assetId: string): string | null => this.iconCache.resolve(assetId)
+
+  warmIcons = (assetIds: readonly string[], priority: IconLoadPriority = 'low'): void => {
+    this.iconCache.warm(assetIds, priority)
+  }
+
+  private async fetchIconBundle(assetIds: string[]): Promise<ArrayBuffer> {
+    if (!this.endpoint) throw new Error('后台 endpoint 尚未就绪')
+    const response = await fetch(assetBundleUrlWithToken(this.endpoint), {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify({ assetIds }),
+      cache: 'no-store',
+    })
+    if (!response.ok) throw new Error(`批量加载图标失败：HTTP ${response.status}`)
+    return response.arrayBuffer()
+  }
+
   close = () => {
     this.closed = true
     if (this.reconnectTimer) window.clearTimeout(this.reconnectTimer)
     this.changeListeners.clear()
     this.cleanupResumeTriggers()
+    this.iconCache.dispose()
     this.rejectPending(new Error('后台连接已关闭'))
     const ws = this.ws
     this.ws = null
@@ -298,6 +334,7 @@ class FoldersDirectClient implements DirectClient {
       if (ws.readyState !== WebSocket.CLOSED) ws.close()
     }
     await this.ensureConnected()
+    this.iconCache.clearFailures()
     this.notifyChanges()
   }
 

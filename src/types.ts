@@ -167,11 +167,17 @@ export type RequestOptions = {
   signal?: AbortSignal
 }
 
+export type AssetUrlResolver = (assetId: string) => string | null
+
 export type DirectClient = {
   collectionsRevision(): number
   onCollectionsChanged(listener: () => void): () => void
+  iconCacheVersion(): number
+  onIconCacheChanged(listener: () => void): () => void
   request<T>(method: string, params?: unknown, options?: RequestOptions): Promise<T>
   assetUrl(assetId: string): string
+  iconAssetUrl(assetId: string): string | null
+  warmIcons(assetIds: readonly string[], priority?: 'high' | 'low'): void
   close(): void
 }
 

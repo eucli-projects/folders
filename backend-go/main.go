@@ -59,6 +59,7 @@ type service struct {
 	metadata metadataQueue
 	external externalService
 	changes  collectionChanges
+	icons    iconAssetCache
 	dataDir  string
 	mu       sync.Mutex
 }
@@ -514,8 +515,16 @@ func run() error {
 	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/assets/bundle" && r.Method == http.MethodOptions {
+			svc.handleAssetBundlePreflight(w, r)
+			return
+		}
 		if r.URL.Query().Get("token") != token {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path == "/assets/bundle" {
+			svc.serveAssetBundle(w, r)
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/assets/") {
@@ -717,6 +726,8 @@ func (svc *service) dispatchWorkspaceMethod(method string, params json.RawMessag
 			return nil, fmt.Errorf("invalid icon payload: %w", err)
 		}
 		return svc.saveCollectionItemIcon(payload.CategoryID, payload.ID, payload.Icon)
+	case "collections.icons.list":
+		return svc.listIconAssetIDs()
 	default:
 		return nil, fmt.Errorf("unknown method: %s", method)
 	}
@@ -2211,6 +2222,12 @@ func (svc *service) importAsset(kind string, sourcePath string, dataURL string) 
 	if err := validateAssetImageContent(source.Bytes, source.Ext); err != nil {
 		return desktopAsset{}, err
 	}
+	if kind == "icon" {
+		optimizedBytes, optimizedExt, _ := optimizeIconAssetBytes(source.Bytes, source.Ext)
+		source.Bytes = optimizedBytes
+		source.Ext = optimizedExt
+		source.Size = int64(len(optimizedBytes))
+	}
 
 	hasher := sha1.New()
 	if _, err := io.Copy(hasher, bytes.NewReader(source.Bytes)); err != nil {
@@ -2239,6 +2256,13 @@ func (svc *service) importAsset(kind string, sourcePath string, dataURL string) 
 		}
 	} else if err != nil {
 		return desktopAsset{}, err
+	}
+	if kind == "icon" {
+		svc.icons.put(cachedIconAsset{
+			assetID: assetID,
+			mime:    iconMimeTypeForExt(source.Ext),
+			bytes:   source.Bytes,
+		})
 	}
 	return desktopAsset{ID: assetID, Kind: kind}, nil
 }
@@ -2306,7 +2330,11 @@ func newAssetImportSource(name string, ext string, payload []byte) (assetImportS
 }
 
 func (svc *service) serveAsset(w http.ResponseWriter, r *http.Request) {
-	assetID := strings.TrimPrefix(r.URL.Path, "/assets/")
+	assetID := strings.TrimSpace(filepath.ToSlash(strings.TrimPrefix(r.URL.Path, "/assets/")))
+	if strings.HasPrefix(assetID, iconAssetsDir+"/") {
+		svc.serveIconAsset(w, r, assetID)
+		return
+	}
 	path, err := svc.assetPath(assetID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

@@ -11,7 +11,7 @@ import {
 } from './desktopIconTokens'
 
 type Props = {
-  assetUrl?(assetId: string): string
+  assetUrl?(assetId: string): string | null
   workspace: CategoryWorkspace
   dragging: boolean
   entry: DesktopGridEntry
@@ -161,7 +161,7 @@ export function DesktopGridIcon(props: Props): React.ReactNode {
   )
 }
 
-function ContainerFolderPreview(props: { assetUrl?(assetId: string): string; dragging: boolean; items: NonNullable<DesktopGridEntry['item']>[]; metrics: FolderGridMetrics }) {
+function ContainerFolderPreview(props: { assetUrl?(assetId: string): string | null; dragging: boolean; items: NonNullable<DesktopGridEntry['item']>[]; metrics: FolderGridMetrics }) {
   const slots = Array.from({ length: 4 }, (_, index) => props.items[index] || null)
   return (
     <Box

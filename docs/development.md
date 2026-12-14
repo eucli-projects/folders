@@ -33,5 +33,5 @@ eucli-run run folders testdata-list   # 查看测试数据生成器预设与主�
 - [长期验证原子与封装入口](../.dev-tools/general-verification-tools/README.md)
 - [测试数据生成器](../.dev-tools/eucli-testdata/README.md)
 
-<!-- edm-dep: package.json @ 5676a99bc2f2 -->
-<!-- edm-dep: fw-app.json @ 63b1d08ca598 -->
+<!-- edm-dep: package.json @ 397768611882 -->
+<!-- edm-dep: fw-app.json @ a56e931afa64 -->

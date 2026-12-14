@@ -513,9 +513,7 @@ func run() error {
 	}
 
 	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
-	controlServer := &backendControlServer{svc: svc, token: token}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/control", controlServer.handleControl)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/assets/bundle" && r.Method == http.MethodOptions {
 			svc.handleAssetBundlePreflight(w, r)
@@ -545,8 +543,16 @@ func run() error {
 	defer stopMetadata()
 	svc.startExternal()
 	defer svc.external.stop()
+	textSelectionSvc, err := startTextSelectionService(svc)
+	if err != nil {
+		_ = listener.Close()
+		return err
+	}
+	defer textSelectionSvc.close()
 	addr := listener.Addr().(*net.TCPAddr)
-	writeReady(addr.Port)
+	writeReady(addr.Port, map[string]any{
+		textSelectionServiceKey: textSelectionSvc.connection,
+	})
 	log.Printf("ready {\"url\":\"ws://127.0.0.1:%d\"}", addr.Port)
 
 	return server.Serve(listener)
@@ -3467,7 +3473,7 @@ func openCommandForURL(rawURL string, goos string) (systemOpenCommand, error) {
 	}
 }
 
-func writeReady(port int) {
+func writeReady(port int, services map[string]any) {
 	ready := map[string]any{
 		"type": "ready",
 		"ipc": map[string]any{
@@ -3476,6 +3482,7 @@ func writeReady(port int) {
 			"url":             fmt.Sprintf("ws://127.0.0.1:%d", port),
 			"protocolVersion": 1,
 		},
+		"services": services,
 	}
 	line, _ := json.Marshal(ready)
 	fmt.Println(string(line))

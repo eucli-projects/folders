@@ -140,7 +140,11 @@ func TestMetadataDoesNotBlockOrOverwrite(t *testing.T) {
 func TestHostAddsCompleteURL(t *testing.T) {
 	site := metadataFixture(t, nil, nil)
 	svc := metadataService(t)
-	_, err := invokeCapability(context.Background(), svc, capabilityInvokeRequest{CapabilityID: capabilityAddCollection, Input: site.URL + "/doc", Config: json.RawMessage(`{"categoryId":"url","groupId":"default"}`)})
+	_, err := executeTextSelectionAddCollection(context.Background(), svc, map[string]any{
+		"target":     site.URL + "/doc",
+		"categoryId": "url",
+		"groupId":    defaultGroupID,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

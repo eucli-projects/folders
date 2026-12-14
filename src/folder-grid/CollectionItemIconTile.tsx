@@ -16,7 +16,7 @@ type Props = {
     title: string
     onClick(): void
   }
-  assetUrl?(assetId: string): string
+  assetUrl?(assetId: string): string | null
   dragging: boolean
   item: CollectionItem
   metrics: FolderGridMetrics

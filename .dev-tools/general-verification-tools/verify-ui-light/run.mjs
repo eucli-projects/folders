@@ -13,6 +13,7 @@
 import { verifyCategoryMemoryAndAllEdit } from './category-memory-and-all-edit.mjs'
 import { verifyExternalGroups } from './external-groups.mjs'
 import { verifyGroupDialogScroll } from './group-scroll.mjs'
+import { verifyIconPreloadOnGroupSwitch } from './icon-preload.mjs'
 import { verifyKeyboardNavigation, verifyKeyboardOriginPersisted } from './keyboard-nav.mjs'
 import { verifyToastGeometry } from './toast.mjs'
 import { customAndRefresh, pasteURLs } from './metadata.mjs'
@@ -664,6 +665,19 @@ async function runInner() {
     })
     mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '分类记忆与全部编辑最终异常收集器')))
     log('四分类切换记忆与「全部」桌面/收纳夹内图标编辑验收通过')
+    await verifyIconPreloadOnGroupSwitch({
+      driver,
+      steps: report.steps,
+      website,
+      async reload() {
+        mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '图标预加载重载前异常收集器')))
+        driver.run(['reload'])
+        driver.evaluate(INSTALL_ERROR_LISTENERS, '图标预加载重载后异常监听器')
+        await driver.waitReady('图标预加载重载后主界面就绪')
+      },
+    })
+    mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '图标预加载最终异常收集器')))
+    log('批量二进制图标预加载与跨分组零请求秒切验收通过')
     report.screenshotBytes = driver.screenshot(SCREENSHOT_FILE)
 
     if (report.consoleErrors.length || report.pageErrors.length || report.rejections.length) {

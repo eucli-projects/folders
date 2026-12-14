@@ -59,6 +59,7 @@ import { DesktopDragHint } from './DesktopDragHint'
 import { DesktopWallpaper } from './DesktopWallpaper'
 import { DesktopWallpaperSettings } from './DesktopWallpaperSettings'
 import { sameDesktopIcon, iconAppearanceCandidateFromWebIcon, importedIconCandidateId, systemIconCandidateIdForTarget, upsertIconCandidate, upsertIconCandidates } from './iconAppearanceModel'
+import { collectWorkspaceIconAssetIds } from './iconAssetCache'
 import { ScrollArea } from './shared/scroll-area'
 import { SortHandleButton, SortModeButton } from './sortable/SortControls'
 import { SortableItem, SortableRoot, SortableSection, moveSortableId } from './sortable/SortableDnd'
@@ -85,6 +86,7 @@ import type {
   CollectionCategoryId,
   CollectionViewCategoryId,
   DesktopAsset,
+  CategoryWorkspace,
   CategoryWorkspaceView,
   CollectionContainer,
   DesktopGridEntry,
@@ -173,6 +175,21 @@ function sourceItemIdForItem(item: CollectionItem): string {
   return item.sourceItemId || item.id
 }
 
+function warmWorkspaceIcons(targetClient: DirectClient | null, workspace: CategoryWorkspace, activeGroupId: string): void {
+  if (!targetClient) return
+  const { priority, background } = collectWorkspaceIconAssetIds(workspace, activeGroupId)
+  if (priority.length) targetClient.warmIcons(priority, 'high')
+  if (background.length) targetClient.warmIcons(background, 'low')
+}
+
+function warmAllCategoryIcons(targetClient: DirectClient): void {
+  void targetClient.request<string[]>('collections.icons.list')
+    .then(assetIds => {
+      if (Array.isArray(assetIds) && assetIds.length) targetClient.warmIcons(assetIds, 'low')
+    })
+    .catch(() => {})
+}
+
 // 启动信息与初始命令只存在于 Tauri 宿主；浏览器开发桥接下安全降级为默认值。
 async function readLaunchContext(): Promise<[FwLaunchInfo, string | null]> {
   if (!isTauriRuntime()) return [DEFAULT_LAUNCH_INFO, null]
@@ -242,6 +259,19 @@ export function App() {
   const hoverOpenTimerRef = React.useRef<number | null>(null)
   const hoverOpenTargetIdRef = React.useRef<string | null>(null)
   const readyRef = React.useRef(false)
+  const subscribeIconCache = React.useCallback(
+    (listener: () => void) => (client ? client.onIconCacheChanged(listener) : () => {}),
+    [client],
+  )
+  const getIconCacheSnapshot = React.useCallback(
+    () => (client ? client.iconCacheVersion() : 0),
+    [client],
+  )
+  const iconCacheVersion = React.useSyncExternalStore(subscribeIconCache, getIconCacheSnapshot)
+  const resolveIconAssetUrl = React.useMemo(
+    () => (client ? (assetId: string) => client.iconAssetUrl(assetId) : undefined),
+    [client, iconCacheVersion],
+  )
   const activeViewCategory = viewCategoryDefinition(activeCategoryId)
   const activeCategory = activeCategoryId === ALL_VIEW_CATEGORY_ID ? null : categoryDefinition(activeCategoryId)
   const editingCategory = editing ? categoryDefinition(sourceCategoryIdForItem(editing)) : activeCategory
@@ -327,6 +357,7 @@ export function App() {
       setKeyboardNavOrigin(serverOrigin)
     }
     const resolvedGroupId = resolveGroupSelection(nextDoc, groupIdRef.current)
+    warmWorkspaceIcons(clientRef.current, nextDoc, resolvedGroupId)
     if (resolvedGroupId !== groupIdRef.current) {
       groupIdRef.current = resolvedGroupId
       setGroupId(resolvedGroupId)
@@ -342,6 +373,7 @@ export function App() {
   const commitGroupSelection = React.useCallback((resolvedGroupId: string) => {
     setKeyboardSelection(null)
     groupIdRef.current = resolvedGroupId
+    warmWorkspaceIcons(clientRef.current, docRef.current, resolvedGroupId)
     setGroupId(resolvedGroupId)
     const categoryId = activeCategoryIdRef.current
     void persistUIState(
@@ -379,6 +411,7 @@ export function App() {
         if (switchSeq !== categorySwitchSeqRef.current) return
         const preferredGroupId = uiStateRef.current.groupIdByCategory[categoryId] || nextDoc.uiState.groupIdByCategory[categoryId] || ''
         const resolvedTargetGroupId = resolveGroupSelection(nextDoc, preferredGroupId)
+        warmWorkspaceIcons(currentClient, nextDoc, resolvedTargetGroupId)
         docRef.current = nextDoc
         groupIdRef.current = resolvedTargetGroupId
         setDoc(nextDoc)
@@ -477,6 +510,8 @@ export function App() {
       const initialKeyboardNavOrigin = normalizeKeyboardNavOrigin(initialUIState.keyboardNavOrigin)
       const nextDoc = await nextClient.request<CategoryWorkspaceView>('collections.category.get', { categoryId: initialCategoryId })
       const initialGroupId = resolveGroupSelection(nextDoc, initialUIState.groupIdByCategory[initialCategoryId] ?? '')
+      warmWorkspaceIcons(nextClient, nextDoc, initialGroupId)
+      warmAllCategoryIcons(nextClient)
       clientRef.current = nextClient
       activeCategoryIdRef.current = initialCategoryId
       docRef.current = nextDoc
@@ -754,6 +789,7 @@ export function App() {
     activeCategoryIdRef.current = target.categoryId
     docRef.current = nextDoc
     groupIdRef.current = targetGroupId
+    warmWorkspaceIcons(client, nextDoc, targetGroupId)
     setActiveCategoryId(target.categoryId)
     setGroupId(targetGroupId)
     setDoc(nextDoc)
@@ -1400,6 +1436,7 @@ export function App() {
           if (event !== 'candidate') throw new Error(`未知网页图标进度事件: ${event}`)
           if (!webIconDiscovery.isCurrent(session)) return
           const iconCandidate = iconAppearanceCandidateFromWebIcon(payload)
+          if (iconCandidate.icon?.kind === 'image') client.warmIcons([iconCandidate.icon.assetId], 'high')
           setForm(current => {
             const candidates = upsertIconCandidate(current.icon.candidates, iconCandidate)
             const shouldSelectCandidate = webIconAutoSelectRef.current && iconCandidate.automatic
@@ -1447,6 +1484,7 @@ export function App() {
       const sourcePath = await invoke<string | null>('pick_image_path')
       if (!sourcePath) return
       const asset = await client.request<DesktopAsset>('collections.assets.import', { kind: 'icon', sourcePath })
+      client.warmIcons([asset.id], 'high')
       const icon: DesktopIcon = { kind: 'image', assetId: asset.id }
       setForm(current => ({
         ...current,
@@ -1682,7 +1720,7 @@ export function App() {
         category={activeViewCategory}
         workspace={doc}
         allEntries={allDesktopEntries}
-        assetUrl={client?.assetUrl}
+        assetUrl={resolveIconAssetUrl}
         iconLayout={visibleIconLayout}
         entries={filteredEntries}
         externalDragPreview={externalDesktopDragPreview}
@@ -1735,7 +1773,7 @@ export function App() {
         editing={editing}
         form={form}
         webIconDiscovery={webIconDiscovery.progress}
-        assetUrl={client?.assetUrl}
+        assetUrl={resolveIconAssetUrl}
         onChange={updateItemForm}
         onChangeIconDraft={updateFormIconDraft}
         onClose={closeItemDialog}
@@ -1808,7 +1846,7 @@ export function App() {
       />
 
       <ContainerOverlay
-        assetUrl={client?.assetUrl}
+        assetUrl={resolveIconAssetUrl}
         closeDisabled={Boolean(containerExtractDrag)}
         container={containerView}
         dropTargetActive={isContainerDropTargetActive(desktopDrag, containerView)}
@@ -1831,7 +1869,7 @@ export function App() {
       />
 
       <ContainerOverlay
-        assetUrl={client?.assetUrl}
+        assetUrl={resolveIconAssetUrl}
         closeDisabled={Boolean(containerExtractDrag)}
         container={containerDropView}
         dropTargetActive={isContainerDropTargetActive(desktopDrag, containerDropView)}
@@ -2087,7 +2125,7 @@ function WindowControls() {
 }
 
 function ItemDialog(props: {
-  assetUrl?(assetId: string): string
+  assetUrl?(assetId: string): string | null
   busy: boolean
   category: CategoryDefinition
   doc: CategoryWorkspaceView

@@ -30,7 +30,7 @@ type Props = {
   iconLayout: DesktopIconLayout
   phase: Phase
   search: string
-  assetUrl?(assetId: string): string
+  assetUrl?(assetId: string): string | null
   onAdd(): void
   onOpen(entry: DesktopGridEntry): void
   onContextMenu(menu: NonNullable<ContextMenuState>): void

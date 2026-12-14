@@ -1913,26 +1913,28 @@ function AllViewSelectorDialog(props: {
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>只更改当前分组，同一收藏可显示在多个分组中。</Typography>
           </Box>
           <Paper elevation={0} sx={{ p: 1.25, borderRadius: 3, bgcolor: theme => alpha(theme.palette.primary.main, 0.06) }}>
-            <ScrollArea sx={{ maxHeight: 420 }} viewportSx={{ display: 'grid', gap: 1 }}>
-              {props.candidates.length ? props.candidates.map(candidate => {
-                const category = categoryDefinition(candidate.categoryId)
-                const CategoryIcon = category.icon
-                const key = allViewSelectionKey(candidate.categoryId, candidate.item.id)
-                const checked = Boolean(props.selection[key])
-                return (
-                  <Paper key={key} elevation={0} sx={{ p: 1.15, borderRadius: 2.5, display: 'flex', alignItems: 'center', gap: 1.25, bgcolor: checked ? 'rgba(37, 99, 235, 0.11)' : 'rgba(255,255,255,0.72)' }}>
-                    <Checkbox checked={checked} onChange={event => setSelected(candidate, event.target.checked)} disabled={props.busy} inputProps={{ 'aria-label': `选择${candidate.item.name}` }} />
-                    <Box sx={{ width: 32, height: 32, borderRadius: 2, display: 'grid', placeItems: 'center', bgcolor: theme => alpha(theme.palette.primary.main, 0.12), color: 'primary.main', flex: '0 0 auto' }}>
-                      <CategoryIcon fontSize="small" />
-                    </Box>
-                    <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Typography fontWeight={900} noWrap>{candidate.item.name}</Typography>
-                      <Typography variant="caption" color="text.secondary" noWrap>{category.label} · {category.targetValue(candidate.item)}</Typography>
-                    </Box>
-                    <Chip size="small" label={category.label} />
-                  </Paper>
-                )
-              }) : <Typography color="text.secondary" sx={{ p: 2 }}>还没有可选择的图标，请先在文件夹、网址或文件分类里新增项目。</Typography>}
+            <ScrollArea tone="surface" sx={{ maxHeight: 420 }} viewportSx={{ pr: 1.5, py: 0.25 }}>
+              <Stack spacing={1}>
+                {props.candidates.length ? props.candidates.map(candidate => {
+                  const category = categoryDefinition(candidate.categoryId)
+                  const CategoryIcon = category.icon
+                  const key = allViewSelectionKey(candidate.categoryId, candidate.item.id)
+                  const checked = Boolean(props.selection[key])
+                  return (
+                    <Paper key={key} elevation={0} sx={{ flexShrink: 0, p: 1.15, borderRadius: 2.5, display: 'flex', alignItems: 'center', gap: 1.25, bgcolor: checked ? 'rgba(37, 99, 235, 0.11)' : 'rgba(255,255,255,0.72)' }}>
+                      <Checkbox checked={checked} onChange={event => setSelected(candidate, event.target.checked)} disabled={props.busy} inputProps={{ 'aria-label': `选择${candidate.item.name}` }} />
+                      <Box sx={{ width: 32, height: 32, borderRadius: 2, display: 'grid', placeItems: 'center', bgcolor: theme => alpha(theme.palette.primary.main, 0.12), color: 'primary.main', flex: '0 0 auto' }}>
+                        <CategoryIcon fontSize="small" />
+                      </Box>
+                      <Box sx={{ flex: 1, minWidth: 0 }}>
+                        <Typography fontWeight={900} noWrap>{candidate.item.name}</Typography>
+                        <Typography variant="caption" color="text.secondary" noWrap>{category.label} · {category.targetValue(candidate.item)}</Typography>
+                      </Box>
+                      <Chip size="small" label={category.label} />
+                    </Paper>
+                  )
+                }) : <Typography color="text.secondary" sx={{ p: 2 }}>还没有可选择的图标，请先在文件夹、网址或文件分类里新增项目。</Typography>}
+              </Stack>
             </ScrollArea>
           </Paper>
           <Stack direction="row" spacing={1} justifyContent="space-between" alignItems="center">
@@ -2101,56 +2103,60 @@ function GroupDialog(props: {
                 <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>已有分组</Typography>
                 <SortModeButton enabled={groupSortMode} onClick={() => setGroupSortMode(current => !current)} disabled={props.busy || groupIds.length <= 1} />
               </Stack>
-              <ScrollArea sx={{ maxHeight: 240 }} viewportSx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+              <ScrollArea ariaLabel="已有分组列表" tone="surface" sx={{ maxHeight: 'min(320px, 42vh)' }} viewportSx={{ pr: 1.5, py: 0.25 }}>
                 <SortableRoot onMove={moveGroup}>
                   <SortableSection items={groupIds}>
-                    {props.editableGroups.map(group => {
-                      const active = group.id === props.form.id
-                      return (
-                        <SortableItem key={group.id} id={group.id} disabled={!groupSortMode || props.busy}>
-                          {({ setNodeRef, setHandleRef, handleProps, isDragging, style }) => (
-                            <Paper
-                              ref={setNodeRef}
-                              elevation={active ? 1 : 0}
-                              sx={{
-                                borderRadius: 2,
-                                bgcolor: active ? 'primary.main' : theme => alpha(theme.palette.primary.main, 0.06),
-                                color: active ? 'primary.contrastText' : 'text.primary',
-                                opacity: isDragging ? 0.55 : 1,
-                                overflow: 'hidden',
-                              }}
-                              style={style}
-                            >
-                              <Stack direction="row" alignItems="center" spacing={0.5} sx={{ minHeight: 42, px: 0.75 }}>
-                                <SortHandleButton
-                                  enabled={groupSortMode}
-                                  label={`拖拽排序分组 ${group.name}`}
-                                  handleRef={setHandleRef}
-                                  handleProps={handleProps}
-                                  isDragging={isDragging}
-                                />
-                                <ButtonBase
-                                  onClick={() => props.onChange({ id: group.id, name: group.name })}
-                                  sx={{
-                                    flex: 1,
-                                    minWidth: 0,
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'space-between',
-                                    gap: 1,
-                                    py: 0.75,
-                                    textAlign: 'left',
-                                  }}
-                                >
-                                  <Typography noWrap fontWeight={900}>{group.name}</Typography>
-                                  <Chip size="small" label={`${groupItemCount(props.doc, group.id)} 个项目 · ${groupContainerCount(props.doc, group.id)} 个收纳夹`} />
-                                </ButtonBase>
-                              </Stack>
-                            </Paper>
-                          )}
-                        </SortableItem>
-                      )
-                    })}
+                    <Stack spacing={1}>
+                      {props.editableGroups.map(group => {
+                        const active = group.id === props.form.id
+                        return (
+                          <SortableItem key={group.id} id={group.id} disabled={!groupSortMode || props.busy}>
+                            {({ setNodeRef, setHandleRef, handleProps, isDragging, style }) => (
+                              <Paper
+                                ref={setNodeRef}
+                                data-group-dialog-row={group.id}
+                                elevation={active ? 1 : 0}
+                                sx={{
+                                  flexShrink: 0,
+                                  borderRadius: 2,
+                                  bgcolor: active ? 'primary.main' : theme => alpha(theme.palette.primary.main, 0.06),
+                                  color: active ? 'primary.contrastText' : 'text.primary',
+                                  opacity: isDragging ? 0.55 : 1,
+                                  overflow: 'hidden',
+                                }}
+                                style={style}
+                              >
+                                <Stack direction="row" alignItems="center" spacing={0.5} sx={{ minHeight: 42, px: 0.75 }}>
+                                  <SortHandleButton
+                                    enabled={groupSortMode}
+                                    label={`拖拽排序分组 ${group.name}`}
+                                    handleRef={setHandleRef}
+                                    handleProps={handleProps}
+                                    isDragging={isDragging}
+                                  />
+                                  <ButtonBase
+                                    onClick={() => props.onChange({ id: group.id, name: group.name })}
+                                    sx={{
+                                      flex: 1,
+                                      minWidth: 0,
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'space-between',
+                                      gap: 1,
+                                      py: 0.75,
+                                      textAlign: 'left',
+                                    }}
+                                  >
+                                    <Typography noWrap fontWeight={900}>{group.name}</Typography>
+                                    <Chip size="small" label={`${groupItemCount(props.doc, group.id)} 个项目 · ${groupContainerCount(props.doc, group.id)} 个收纳夹`} />
+                                  </ButtonBase>
+                                </Stack>
+                              </Paper>
+                            )}
+                          </SortableItem>
+                        )
+                      })}
+                    </Stack>
                   </SortableSection>
                 </SortableRoot>
               </ScrollArea>

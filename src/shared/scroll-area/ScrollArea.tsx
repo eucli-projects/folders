@@ -28,11 +28,12 @@ type ScrollAreaProps = {
   onContextMenu?: React.MouseEventHandler<HTMLDivElement>
   onScroll?: React.UIEventHandler<HTMLDivElement>
   sx?: SxProps<Theme>
+  tone?: 'glass' | 'surface'
   viewportSx?: SxProps<Theme>
 }
 
 export const ScrollArea = React.forwardRef<HTMLDivElement, ScrollAreaProps>(function ScrollArea(props, forwardedRef): React.ReactNode {
-  const { ariaLabel, children, component = 'div', onClick, onContextMenu, onScroll, sx, viewportSx } = props
+  const { ariaLabel, children, component = 'div', onClick, onContextMenu, onScroll, sx, tone = 'glass', viewportSx } = props
   const rootRef = React.useRef<HTMLDivElement | null>(null)
   const viewportRef = React.useRef<HTMLDivElement | null>(null)
   const pointerInsideRef = React.useRef(false)
@@ -162,6 +163,9 @@ export const ScrollArea = React.forwardRef<HTMLDivElement, ScrollAreaProps>(func
   }
 
   const thumbVisible = metrics.scrollable && (visible || dragging)
+  const isSurface = tone === 'surface'
+  const thumbOpacity = metrics.scrollable ? (thumbVisible ? 1 : isSurface ? 0.55 : 0) : 0
+  const thumbInteractive = metrics.scrollable && (thumbVisible || isSurface)
 
   return (
     <Box
@@ -206,9 +210,10 @@ export const ScrollArea = React.forwardRef<HTMLDivElement, ScrollAreaProps>(func
           right: 6,
           bottom: SCROLLBAR_INSET,
           width: SCROLLBAR_WIDTH,
-          opacity: thumbVisible ? 1 : 0,
-          pointerEvents: thumbVisible ? 'auto' : 'none',
+          opacity: thumbOpacity,
+          pointerEvents: thumbInteractive ? 'auto' : 'none',
           zIndex: 2,
+          transition: 'opacity .16s ease',
         }}
       >
         <Box
@@ -220,17 +225,25 @@ export const ScrollArea = React.forwardRef<HTMLDivElement, ScrollAreaProps>(func
             position: 'absolute',
             top: 0,
             right: 0,
-            width: SCROLLBAR_WIDTH,
+            width: isSurface ? 6 : SCROLLBAR_WIDTH,
             height: metrics.thumbHeight,
             borderRadius: 999,
             cursor: dragging ? 'grabbing' : 'grab',
             transform: `translateY(${metrics.thumbTop}px)`,
-            background: 'linear-gradient(180deg, rgba(255,255,255,0.78), rgba(255,255,255,0.34))',
-            border: '1px solid rgba(255,255,255,0.58)',
-            boxShadow: '0 10px 28px rgba(15, 23, 42, 0.22), inset 0 1px 0 rgba(255,255,255,0.72)',
-            backdropFilter: 'blur(16px) saturate(1.45)',
-            WebkitBackdropFilter: 'blur(16px) saturate(1.45)',
-            '&:hover': { background: 'linear-gradient(180deg, rgba(255,255,255,0.9), rgba(255,255,255,0.48))' },
+            background: isSurface
+              ? 'rgba(15, 23, 42, 0.26)'
+              : 'linear-gradient(180deg, rgba(255,255,255,0.78), rgba(255,255,255,0.34))',
+            border: isSurface ? 'none' : '1px solid rgba(255,255,255,0.58)',
+            boxShadow: isSurface
+              ? 'none'
+              : '0 10px 28px rgba(15, 23, 42, 0.22), inset 0 1px 0 rgba(255,255,255,0.72)',
+            backdropFilter: isSurface ? undefined : 'blur(16px) saturate(1.45)',
+            WebkitBackdropFilter: isSurface ? undefined : 'blur(16px) saturate(1.45)',
+            '&:hover': {
+              background: isSurface
+                ? 'rgba(15, 23, 42, 0.44)'
+                : 'linear-gradient(180deg, rgba(255,255,255,0.9), rgba(255,255,255,0.48))',
+            },
           }}
         />
       </Box>

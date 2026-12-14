@@ -11,6 +11,7 @@
 // 所有等待都是带上限超时的条件轮询，绝不盲目 sleep；finally 必关闭无头浏览器。
 
 import { verifyExternalGroups } from './external-groups.mjs'
+import { verifyGroupDialogScroll } from './group-scroll.mjs'
 import { verifyKeyboardNavigation, verifyKeyboardOriginPersisted } from './keyboard-nav.mjs'
 import { verifyToastGeometry } from './toast.mjs'
 import { customAndRefresh, pasteURLs } from './metadata.mjs'
@@ -646,6 +647,10 @@ async function runInner() {
     report.steps.push('keyboard-nav-desktop', 'keyboard-nav-container', 'keyboard-nav-origin-persisted')
     mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '键盘导航持久化异常收集器')))
     log('桌面/收纳夹方向键选中、空格打开与四角起点持久化通过')
+    driver.step(verifyGroupDialogScroll)
+    report.steps.push('group-dialog-scroll-verified')
+    mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '分组弹窗滚动异常收集器')))
+    log('多分组编辑弹窗行高与滚动验收通过')
     report.screenshotBytes = driver.screenshot(SCREENSHOT_FILE)
 
     if (report.consoleErrors.length || report.pageErrors.length || report.rejections.length) {

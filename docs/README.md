@@ -9,4 +9,5 @@
 | 文档 | 干嘛的 | 什么时候必读 |
 | --- | --- | --- |
 | [开发、构建与测试](development.md) | 本地启动、Go sidecar / Tauri 构建与自动化测试入口 | 准备开发调试、构建产物或验证改动时 |
+| [划词动作服务提供说明](text-selection-service.md) | `folders` 对 `text-selection.actions@1.0.0` 的静态声明、连接隔离与 `add-collection` 动作说明 | 接入或核对收藏集划词直连服务时 |
 | [桌面网格模块 (`desktop-grid`)](../src/shared/desktop-grid/README.md) | 业务无关的桌面图标网格组件边界、用法与数据模型 | 修改桌面网格布局、拖拽或复用该模块时 |

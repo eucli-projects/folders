@@ -1,34 +1,25 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tauri::Manager;
 
-use crate::backend_control_client::{handle_capability_action, is_capability_action};
+use crate::backend_sidecar::BackendState;
 use crate::fw_window::{apply_control_action, FwWindowState};
 
 pub(crate) const FOLDERS_APP_ID: &str = "folders";
+const FW_CONTROL_SERVER_ID: &str = "fw-control";
+const TEXT_SELECTION_PROTOCOL: &str = "text-selection.actions";
+const TEXT_SELECTION_VERSION: &str = "1.0.0";
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AppCommandDescriptor {
     pub(crate) id: &'static str,
     pub(crate) title: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) kind: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) description: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) config_fields: Option<&'static [AppCommandConfigField]>,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AppCommandConfigField {
-    pub(crate) id: &'static str,
-    pub(crate) label: &'static str,
-    pub(crate) option_source: &'static str,
 }
 
 #[derive(Clone, Serialize)]
@@ -67,57 +58,16 @@ pub(crate) fn available_commands() -> Vec<AppCommandDescriptor> {
         AppCommandDescriptor {
             id: "open-settings",
             title: "打开收藏集设置",
-            kind: Some("hostShortcut"),
-            description: None,
-            config_fields: None,
         },
         AppCommandDescriptor {
             id: "add-folder",
             title: "添加收藏文件夹",
-            kind: Some("hostShortcut"),
-            description: None,
-            config_fields: None,
         },
         AppCommandDescriptor {
             id: "open-folders",
             title: "打开收藏集",
-            kind: Some("hostShortcut"),
-            description: None,
-            config_fields: None,
-        },
-        AppCommandDescriptor {
-            id: "add-collection",
-            title: "添加收藏",
-            kind: Some("capability"),
-            description: Some("在收藏集指定片区和分组下创建收藏。"),
-            config_fields: Some(&[
-                AppCommandConfigField {
-                    id: "categoryId",
-                    label: "片区",
-                    option_source: "list-categories",
-                },
-                AppCommandConfigField {
-                    id: "groupId",
-                    label: "分组",
-                    option_source: "list-groups",
-                },
-            ]),
         },
     ]
-}
-
-fn available_host_shortcuts() -> Vec<AppCommandDescriptor> {
-    available_commands()
-        .into_iter()
-        .filter(|command| command.kind == Some("hostShortcut"))
-        .collect()
-}
-
-fn available_capabilities() -> Vec<AppCommandDescriptor> {
-    available_commands()
-        .into_iter()
-        .filter(|command| command.kind == Some("capability"))
-        .collect()
 }
 
 pub(crate) fn random_token(prefix: &str) -> String {
@@ -138,7 +88,7 @@ fn hex_token(bytes: &[u8]) -> String {
 
 pub(crate) fn start_control_server(
     app: tauri::AppHandle,
-    window_state: std::sync::Arc<FwWindowState>,
+    window_state: Arc<FwWindowState>,
     config: ControlServerConfig,
 ) -> Result<ControlEndpoint, String> {
     let listener =
@@ -292,21 +242,6 @@ fn handle_control_connection(
         .unwrap_or("show");
     let command = value.get("command").and_then(|v| v.as_str());
 
-    if action == "describeCapabilities" {
-        write_control_response(
-            &mut stream,
-            200,
-            serde_json::json!({
-                "ok": true,
-                "appId": app_id,
-                "serverId": server_id,
-                "protocolVersion": 1,
-                "capabilities": available_capabilities()
-            }),
-        );
-        return;
-    }
-
     if action == "describeHostShortcuts" {
         write_control_response(
             &mut stream,
@@ -316,21 +251,18 @@ fn handle_control_connection(
                 "appId": app_id,
                 "serverId": server_id,
                 "protocolVersion": 1,
-                "hostShortcuts": available_host_shortcuts()
+                "hostShortcuts": available_commands()
             }),
         );
         return;
     }
 
-    if is_capability_action(action) {
-        match handle_capability_action(app, action, &value) {
-            Ok(response) => write_control_response(&mut stream, 200, response),
-            Err(error) => write_control_response(
-                &mut stream,
-                400,
-                serde_json::json!({ "ok": false, "error": error }),
-            ),
-        }
+    if action == "getServiceConnection" {
+        let backend_state = app.state::<Arc<BackendState>>().inner();
+        let (status, body) = resolve_service_connection_reply(server_id, &value, |protocol, version| {
+            backend_state.service_connection(protocol, version)
+        });
+        write_control_response(&mut stream, status, body);
         return;
     }
 
@@ -349,6 +281,73 @@ fn handle_control_connection(
             &mut stream,
             400,
             serde_json::json!({ "ok": false, "error": error }),
+        ),
+    }
+}
+
+fn resolve_service_connection_reply(
+    server_id: &str,
+    payload: &serde_json::Value,
+    lookup: impl FnOnce(&str, &str) -> Option<serde_json::Value>,
+) -> (u16, serde_json::Value) {
+    if server_id != FW_CONTROL_SERVER_ID {
+        return (
+            403,
+            serde_json::json!({
+                "error": {
+                    "code": "FW_APP_SERVICE_UNAVAILABLE",
+                    "message": "仅宿主控制通道允许获取业务服务连接信息"
+                }
+            }),
+        );
+    }
+
+    let protocol = payload
+        .get("protocol")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    let version = payload
+        .get("version")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    let (Some(protocol), Some(version)) = (protocol, version) else {
+        return (
+            502,
+            serde_json::json!({
+                "error": {
+                    "code": "FW_APP_CONNECTION_INFO_FAILED",
+                    "message": "getServiceConnection 缺少有效的 protocol 或 version 字段"
+                }
+            }),
+        );
+    };
+
+    if protocol != TEXT_SELECTION_PROTOCOL || version != TEXT_SELECTION_VERSION {
+        return (
+            503,
+            serde_json::json!({
+                "error": {
+                    "code": "FW_APP_SERVICE_UNAVAILABLE",
+                    "message": format!("收藏集未提供服务 {protocol}@{version}")
+                }
+            }),
+        );
+    }
+
+    match lookup(protocol, version) {
+        Some(connection) if connection.is_object() => {
+            (200, serde_json::json!({ "connection": connection }))
+        }
+        _ => (
+            503,
+            serde_json::json!({
+                "error": {
+                    "code": "FW_APP_SERVICE_NOT_READY",
+                    "message": "收藏集后台服务尚未就绪"
+                }
+            }),
         ),
     }
 }
@@ -439,13 +438,16 @@ fn write_control_response(stream: &mut TcpStream, status: u16, body: serde_json:
         200 => "OK",
         400 => "Bad Request",
         401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
         _ => "Internal Server Error",
     };
     let payload = body.to_string();
     let head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         payload.len(),
     );
     let _ = stream.write_all(head.as_bytes());
@@ -457,4 +459,97 @@ fn write_stdout_json_line(value: serde_json::Value) {
     let mut out = std::io::stdout();
     let _ = writeln!(out, "{}", value);
     let _ = out.flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn available_commands_contains_only_host_shortcuts() {
+        let ids: Vec<&str> = available_commands().into_iter().map(|c| c.id).collect();
+        assert_eq!(ids, vec!["open-settings", "add-folder", "open-folders"]);
+    }
+
+    #[test]
+    fn get_service_connection_returns_connection_when_ready() {
+        let expected = serde_json::json!({
+            "transport": "http",
+            "baseUrl": "http://127.0.0.1:41234/fw-services/text-selection.actions/1.0.0",
+            "auth": { "type": "bearer", "token": "svc-token" }
+        });
+        let (status, body) = resolve_service_connection_reply(
+            FW_CONTROL_SERVER_ID,
+            &serde_json::json!({
+                "action": "getServiceConnection",
+                "protocol": "text-selection.actions",
+                "version": "1.0.0"
+            }),
+            |protocol, version| {
+                assert_eq!(protocol, "text-selection.actions");
+                assert_eq!(version, "1.0.0");
+                Some(expected.clone())
+            },
+        );
+        assert_eq!(status, 200);
+        assert_eq!(body["connection"], expected);
+        assert!(body.get("error").is_none());
+    }
+
+    #[test]
+    fn get_service_connection_returns_fw_app_not_ready_when_backend_starting() {
+        let (status, body) = resolve_service_connection_reply(
+            FW_CONTROL_SERVER_ID,
+            &serde_json::json!({
+                "action": "getServiceConnection",
+                "protocol": "text-selection.actions",
+                "version": "1.0.0"
+            }),
+            |_, _| None,
+        );
+        assert_eq!(status, 503);
+        assert_eq!(body["error"]["code"], "FW_APP_SERVICE_NOT_READY");
+        assert!(body.get("connection").is_none());
+    }
+
+    #[test]
+    fn get_service_connection_rejects_unsupported_protocol_or_version() {
+        let (status, body) = resolve_service_connection_reply(
+            FW_CONTROL_SERVER_ID,
+            &serde_json::json!({
+                "action": "getServiceConnection",
+                "protocol": "text-selection.actions",
+                "version": "2.0.0"
+            }),
+            |_, _| unreachable!("不支持的版本不应触发后台查询"),
+        );
+        assert_eq!(status, 503);
+        assert_eq!(body["error"]["code"], "FW_APP_SERVICE_UNAVAILABLE");
+    }
+
+    #[test]
+    fn get_service_connection_rejects_single_instance_server() {
+        let (status, body) = resolve_service_connection_reply(
+            "single-instance",
+            &serde_json::json!({
+                "action": "getServiceConnection",
+                "protocol": "text-selection.actions",
+                "version": "1.0.0"
+            }),
+            |_, _| unreachable!("单实例控制服不得提供业务连接"),
+        );
+        assert_eq!(status, 403);
+        assert_eq!(body["error"]["code"], "FW_APP_SERVICE_UNAVAILABLE");
+    }
+
+    #[test]
+    fn get_service_connection_rejects_missing_protocol_fields() {
+        let (status, body) = resolve_service_connection_reply(
+            FW_CONTROL_SERVER_ID,
+            &serde_json::json!({ "action": "getServiceConnection" }),
+            |_, _| unreachable!("缺少字段不应触发后台查询"),
+        );
+        assert_eq!(status, 502);
+        assert_eq!(body["error"]["code"], "FW_APP_CONNECTION_INFO_FAILED");
+    }
 }

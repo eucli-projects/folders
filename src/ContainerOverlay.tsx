@@ -8,7 +8,7 @@ import { DESKTOP_ICON_TITLE_SHADOW } from './folder-grid/desktopIconTokens'
 import type { CategoryWorkspaceView, CollectionContainer, CollectionItem } from './types'
 
 type Props = {
-  assetUrl?(assetId: string): string
+  assetUrl?(assetId: string): string | null
   container: CollectionContainer | null
   closeDisabled?: boolean
   dropTargetActive?: boolean

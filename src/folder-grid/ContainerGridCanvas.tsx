@@ -19,7 +19,7 @@ import { useMuuriFolderGrid, type FolderGridDragEndResult, type FolderGridDragEv
 type ContainerGridPlacement = { id: string; layout: CollectionGridLayout }
 
 type Props = {
-  assetUrl?(assetId: string): string
+  assetUrl?(assetId: string): string | null
   dropTargetActive?: boolean
   items: CollectionItem[]
   keyboardSelectedItemId?: string | null
@@ -139,7 +139,7 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
   )
 }
 
-function ContainerGridItem(props: { assetUrl?(assetId: string): string; dragging: boolean; item: CollectionItem; metrics: FolderGridMetrics; selected?: boolean; onContextMenu(x: number, y: number): void; onOpen(): void; onRemove(): void }) {
+function ContainerGridItem(props: { assetUrl?(assetId: string): string | null; dragging: boolean; item: CollectionItem; metrics: FolderGridMetrics; selected?: boolean; onContextMenu(x: number, y: number): void; onOpen(): void; onRemove(): void }) {
   return (
     <CollectionItemIconTile
       action={{

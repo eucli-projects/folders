@@ -10,7 +10,7 @@ import {
 } from './desktopIconTokens'
 
 type Props = {
-  assetUrl?(assetId: string): string
+  assetUrl?(assetId: string): string | null
   className?: string
   dragging?: boolean
   glyphSize?: number
@@ -28,7 +28,9 @@ export function DesktopIconVisual(props: Props): React.ReactNode {
   const glyphSize = props.glyphSize ?? Math.round(size * 0.62)
   const color = props.icon?.kind === 'color' ? props.icon.color : undefined
   const palette = getDesktopIconPalette(props.seed, color)
-  const imageSrc = props.icon?.kind === 'image' && props.assetUrl ? props.assetUrl(props.icon.assetId) : null
+  const imageAssetId = props.icon?.kind === 'image' ? props.icon.assetId : null
+  const isImageIcon = Boolean(imageAssetId && props.assetUrl)
+  const imageSrc = imageAssetId && props.assetUrl ? (props.assetUrl(imageAssetId) || null) : null
   const shadow = props.shadow === false ? 'none' : props.dragging ? DESKTOP_ICON_DRAG_SHADOW : props.shadow ?? palette.shadow
   const GlyphIcon = categoryDefinition(props.targetKind || 'folder').icon
 
@@ -45,13 +47,15 @@ export function DesktopIconVisual(props: Props): React.ReactNode {
         overflow: 'hidden',
         borderRadius: `${radius}px`,
         color: palette.foreground,
-        background: imageSrc ? '#F8FAFC' : palette.surface,
+        background: isImageIcon ? '#F8FAFC' : palette.surface,
         boxShadow: shadow,
         transition: props.dragging ? 'none' : 'transform .18s ease, box-shadow .18s ease',
       }}
     >
-      {imageSrc ? (
-        <Box component="img" src={imageSrc} alt="" draggable={false} sx={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+      {isImageIcon ? (
+        imageSrc ? (
+          <Box component="img" src={imageSrc} alt="" draggable={false} decoding="sync" sx={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        ) : null
       ) : (
         <GlyphIcon sx={{ fontSize: glyphSize, filter: 'drop-shadow(0 3px 7px rgba(15, 23, 42, 0.22))' }} />
       )}

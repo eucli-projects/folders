@@ -39,7 +39,7 @@ export function ContainerDialog(props: {
 }
 
 export function IconAppearancePanel(props: {
-  assetUrl?(assetId: string): string
+  assetUrl?(assetId: string): string | null
   busy: boolean
   icon: IconAppearanceState
   seed: string
@@ -112,7 +112,7 @@ export function IconAppearancePanel(props: {
 }
 
 function IconCandidateGrid(props: {
-  assetUrl?(assetId: string): string
+  assetUrl?(assetId: string): string | null
   candidates: IconAppearanceCandidate[]
   disabled: boolean
   selectedCandidateId?: string
@@ -155,7 +155,7 @@ function IconCandidateGrid(props: {
 }
 
 function IconPreview(props: {
-  assetUrl?(assetId: string): string
+  assetUrl?(assetId: string): string | null
   dataUrl?: string
   icon: DesktopIcon
   radius: number

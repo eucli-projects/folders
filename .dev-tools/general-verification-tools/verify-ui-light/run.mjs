@@ -10,6 +10,7 @@
 // 驱动真实页面完成核心交互与持久化回环，全程工作目录为 EUCLI_INST_EVIDENCE_DIR。
 // 所有等待都是带上限超时的条件轮询，绝不盲目 sleep；finally 必关闭无头浏览器。
 
+import { verifyCategoryMemoryAndAllEdit } from './category-memory-and-all-edit.mjs'
 import { verifyExternalGroups } from './external-groups.mjs'
 import { verifyGroupDialogScroll } from './group-scroll.mjs'
 import { verifyKeyboardNavigation, verifyKeyboardOriginPersisted } from './keyboard-nav.mjs'
@@ -651,6 +652,18 @@ async function runInner() {
     report.steps.push('group-dialog-scroll-verified')
     mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '分组弹窗滚动异常收集器')))
     log('多分组编辑弹窗行高与滚动验收通过')
+    await verifyCategoryMemoryAndAllEdit({
+      driver,
+      steps: report.steps,
+      async reload() {
+        mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '分类记忆与全部编辑异常收集器')))
+        driver.run(['reload'])
+        driver.evaluate(INSTALL_ERROR_LISTENERS, '分类记忆重载后异常监听器')
+        await driver.waitReady('分类记忆重载后主界面就绪')
+      },
+    })
+    mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '分类记忆与全部编辑最终异常收集器')))
+    log('四分类切换记忆与「全部」桌面/收纳夹内图标编辑验收通过')
     report.screenshotBytes = driver.screenshot(SCREENSHOT_FILE)
 
     if (report.consoleErrors.length || report.pageErrors.length || report.rejections.length) {

@@ -787,6 +787,76 @@ func TestUIStateKeyboardNavOriginPersistsAndValidates(t *testing.T) {
 	}
 }
 
+func TestUIStateSaveReconcilesStaleGroupsAndPersistsAllCategories(t *testing.T) {
+	svc := readyService(t)
+	if _, err := svc.addCollectionGroup("folder", collectionGroup{ID: "temp", Name: "临时"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.saveUIState(foldersUIState{
+		ActiveCategoryID:  "url",
+		GroupIDByCategory: map[string]string{"all": defaultGroupID, "folder": "temp", "url": defaultGroupID, "file": defaultGroupID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate another client/CLI removing folder's previously remembered group.
+	if _, err := svc.removeCollectionGroup("folder", "temp"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Switching category with a stale other-category group ID must still persist activeCategoryId and heal the stale slot.
+	saved, err := svc.saveUIState(foldersUIState{
+		ActiveCategoryID:  "all",
+		GroupIDByCategory: map[string]string{"all": defaultGroupID, "folder": "temp", "url": defaultGroupID, "file": defaultGroupID},
+	})
+	if err != nil {
+		t.Fatalf("expected saveUIState with stale non-active group to succeed, got %v", err)
+	}
+	if saved.ActiveCategoryID != "all" || saved.GroupIDByCategory["folder"] != defaultGroupID {
+		t.Fatalf("unexpected reconciled ui state: %#v", saved)
+	}
+
+	// Empty category (0 groups) must reconcile cleanly to "".
+	if _, err := svc.removeCollectionGroup("file", defaultGroupID); err != nil {
+		t.Fatal(err)
+	}
+	for _, cat := range []string{"folder", "url", "file", "all"} {
+		next, err := svc.saveUIState(foldersUIState{ActiveCategoryID: cat})
+		if err != nil {
+			t.Fatalf("save active category %q failed: %v", cat, err)
+		}
+		if next.ActiveCategoryID != cat || next.GroupIDByCategory["file"] != "" {
+			t.Fatalf("unexpected ui state for %q: %#v", cat, next)
+		}
+		persisted, err := svc.readCollections()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if persisted.UIState.ActiveCategoryID != cat {
+			t.Fatalf("expected persisted activeCategoryId %q, got %q", cat, persisted.UIState.ActiveCategoryID)
+		}
+	}
+
+	// Invalid category ID or invalid group map key is still rejected.
+	if _, err := svc.saveUIState(foldersUIState{ActiveCategoryID: "invalid"}); err == nil {
+		t.Fatal("expected invalid activeCategoryId to fail")
+	}
+	if _, err := svc.saveUIState(foldersUIState{ActiveCategoryID: "all", GroupIDByCategory: map[string]string{"bogus": defaultGroupID}}); err == nil {
+		t.Fatal("expected invalid group category key to fail")
+	}
+
+	// Category order save honors explicit requested view category.
+	if _, err := svc.saveUIState(foldersUIState{ActiveCategoryID: "folder"}); err != nil {
+		t.Fatal(err)
+	}
+	allView, err := svc.saveCategoryOrderForView([]string{"url", "all", "folder", "file"}, "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allView.ID != "all" {
+		t.Fatalf("expected saveCategoryOrderForView to return requested category all, got %q", allView.ID)
+	}
+}
+
 func TestCurrentBaselineRejectsInvalidReferencesAndDuplicates(t *testing.T) {
 	svc := readyService(t)
 

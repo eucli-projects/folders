@@ -126,7 +126,7 @@ export function CollectionItemIconTile(props: Props): React.ReactNode {
           dragging={props.dragging}
           icon={props.item.icon}
           radius={iconRadius}
-          seed={`${props.item.target.kind}:${props.item.id}:${props.item.name}`}
+          seed={`${props.item.target.kind}:${props.item.sourceItemId || props.item.id}:${props.item.name}`}
           size={iconSize}
           targetKind={props.item.target.kind}
         />

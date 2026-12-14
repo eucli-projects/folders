@@ -244,3 +244,205 @@ func TestCopyGroupToAllViewPreservesContainersAndSource(t *testing.T) {
 		t.Fatalf("source modified: %+v %v", srcAfter, err)
 	}
 }
+
+func TestAllViewItemEditUpdatesSourceAndPreservesPlacements(t *testing.T) {
+	svc := readyService(t)
+	if _, err := svc.addCollectionGroup("url", collectionGroup{ID: "res", Name: "资源"}); err != nil {
+		t.Fatal(err)
+	}
+	urlAdded, err := svc.addItem("url", collectionItem{
+		ID:      "src-url-1",
+		Name:    "原始站点",
+		GroupID: "res",
+		Target:  collectionTarget{Kind: "url", URL: "https://example.com/old"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srcBoxView, err := svc.addCollectionContainer("url", desktopContainer{ID: "src-box", Name: "源收纳夹", GroupID: "res"})
+	if err != nil || len(srcBoxView.Containers) != 1 {
+		t.Fatalf("add src container: %v", err)
+	}
+	if _, err := svc.placeCollectionContainerItems(categoryContainerItemsPlacement{
+		CategoryID:  "url",
+		ContainerID: "src-box",
+		MovedID:     urlAdded.Items[0].ID,
+		Items:       []containerLayoutPatch{{ID: urlAdded.Items[0].ID, Layout: folderGridLayout{X: 2, Y: 1}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.addCollectionGroup("folder", collectionGroup{ID: "proj", Name: "项目"}); err != nil {
+		t.Fatal(err)
+	}
+	folderAdded, err := svc.addItem("folder", collectionItem{
+		ID:      "src-dir-1",
+		Name:    "代码目录",
+		GroupID: "proj",
+		Target:  collectionTarget{Kind: "folder", Path: "E:/Projects/App"},
+		Icon:    &desktopIcon{Kind: "color", Color: "#8FA6B8"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.saveCollectionDesktopLayouts(categoryDesktopLayoutSavePayload{
+		CategoryID: "folder",
+		GroupID:    "proj",
+		Items:      []desktopLayoutPatch{{Kind: "item", ID: folderAdded.Items[0].ID, Layout: folderGridLayout{X: 4, Y: 3}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Put both items into two groups in "all" view, with one inside an all-view container.
+	if _, err := svc.addCollectionGroup("all", collectionGroup{ID: "work", Name: "工作"}); err != nil {
+		t.Fatal(err)
+	}
+	urlRef := allViewSelectionItem{CategoryID: "url", ItemID: "src-url-1"}
+	dirRef := allViewSelectionItem{CategoryID: "folder", ItemID: "src-dir-1"}
+	allDefault, err := svc.saveAllViewSelection(defaultGroupID, []allViewSelectionItem{urlRef, dirRef})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.addCollectionContainer("all", desktopContainer{ID: "all-box", Name: "全部夹", GroupID: defaultGroupID}); err != nil {
+		t.Fatal(err)
+	}
+	var urlAllDefaultID, dirAllDefaultID string
+	for _, it := range allDefault.Items {
+		if it.SourceItemID == "src-url-1" && it.GroupID == defaultGroupID {
+			urlAllDefaultID = it.ID
+		}
+		if it.SourceItemID == "src-dir-1" && it.GroupID == defaultGroupID {
+			dirAllDefaultID = it.ID
+		}
+	}
+	if _, err := svc.placeCollectionContainerItems(categoryContainerItemsPlacement{
+		CategoryID:  "all",
+		ContainerID: "all-box",
+		MovedID:     urlAllDefaultID,
+		Items:       []containerLayoutPatch{{ID: urlAllDefaultID, Layout: folderGridLayout{X: 1, Y: 2}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	allWork, err := svc.saveAllViewSelection("work", []allViewSelectionItem{urlRef})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var urlAllWorkID string
+	for _, it := range allWork.Items {
+		if it.SourceItemID == "src-url-1" && it.GroupID == "work" {
+			urlAllWorkID = it.ID
+		}
+	}
+	if _, err := svc.saveCollectionDesktopLayouts(categoryDesktopLayoutSavePayload{
+		CategoryID: "all",
+		GroupID:    "work",
+		Items:      []desktopLayoutPatch{{Kind: "item", ID: urlAllWorkID, Layout: folderGridLayout{X: 5, Y: 6}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.saveUIState(foldersUIState{ActiveCategoryID: "all"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Edit the URL item from inside the "all" container.
+	updatedColor := &desktopIcon{Kind: "color", Color: "#8FA99B"}
+	editedAll, err := svc.updateItemInput("all", collectionItemInput{
+		ID:      urlAllDefaultID,
+		Name:    "新版站点",
+		NameSet: true,
+		Target:  collectionTarget{Kind: "url", URL: "https://example.com/new"},
+		GroupID: defaultGroupID,
+		Icon:    updatedColor,
+		IconSet: true,
+	})
+	if err != nil {
+		t.Fatalf("update all-view url item failed: %v", err)
+	}
+	if editedAll.ID != "all" || editedAll.UIState.ActiveCategoryID != "all" {
+		t.Fatalf("expected all workspace and activeCategoryId=all, got id=%q ui=%#v", editedAll.ID, editedAll.UIState)
+	}
+
+	// Verify both all-view references updated and preserved their placements/container membership.
+	var checkedDefault, checkedWork bool
+	for _, it := range editedAll.Items {
+		if it.SourceItemID != "src-url-1" {
+			continue
+		}
+		if it.Name != "新版站点" || it.Target.URL != "https://example.com/new" || it.Icon == nil || it.Icon.Color != "#8FA99B" {
+			t.Fatalf("all-view ref did not reflect edit: %+v", it)
+		}
+		if it.GroupID == defaultGroupID {
+			if it.ContainerID != "all-box" || it.ContainerLayout == nil || it.ContainerLayout.X != 1 || it.ContainerLayout.Y != 2 {
+				t.Fatalf("all-view container placement corrupted: %+v", it)
+			}
+			checkedDefault = true
+		}
+		if it.GroupID == "work" {
+			if it.ContainerID != "" || it.Layout == nil || it.Layout.X != 5 || it.Layout.Y != 6 {
+				t.Fatalf("all-view desktop placement corrupted: %+v", it)
+			}
+			checkedWork = true
+		}
+	}
+	if !checkedDefault || !checkedWork {
+		t.Fatalf("expected both all-view refs to be verified, got default=%v work=%v", checkedDefault, checkedWork)
+	}
+
+	// Verify source url workspace updated name/url/icon and preserved source group, container, and layout.
+	srcURL, err := svc.readWorkspaceView("url")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(srcURL.Items) != 1 {
+		t.Fatalf("expected 1 url item, got %d", len(srcURL.Items))
+	}
+	srcItem := srcURL.Items[0]
+	if srcItem.Name != "新版站点" || srcItem.Target.URL != "https://example.com/new" || srcItem.Icon == nil || srcItem.Icon.Color != "#8FA99B" {
+		t.Fatalf("source url item not updated: %+v", srcItem)
+	}
+	if srcItem.GroupID != "res" || srcItem.ContainerID != "src-box" || srcItem.ContainerLayout == nil || srcItem.ContainerLayout.X != 2 || srcItem.ContainerLayout.Y != 1 {
+		t.Fatalf("source url item placement corrupted: %+v", srcItem)
+	}
+	if srcItem.WebNameSource != webManual || srcItem.WebIconSource != webManual {
+		t.Fatalf("expected manual web metadata provenance, got name=%q icon=%q", srcItem.WebNameSource, srcItem.WebIconSource)
+	}
+
+	// Edit folder item name from "all" without touching icon -> icon and source layout must remain intact.
+	editedFolderAll, err := svc.updateItemInput("all", collectionItemInput{
+		ID:      dirAllDefaultID,
+		Name:    "代码目录-已改",
+		NameSet: true,
+		Target:  collectionTarget{Kind: "folder", Path: "E:/Projects/App2"},
+		GroupID: defaultGroupID,
+		IconSet: false,
+	})
+	if err != nil {
+		t.Fatalf("update all-view folder item failed: %v", err)
+	}
+	if editedFolderAll.ID != "all" {
+		t.Fatalf("expected all workspace, got %q", editedFolderAll.ID)
+	}
+	srcDir, err := svc.readWorkspaceView("folder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(srcDir.Items) != 1 || srcDir.Items[0].Name != "代码目录-已改" || srcDir.Items[0].Target.Path != "E:/Projects/App2" {
+		t.Fatalf("source folder item not updated: %+v", srcDir.Items)
+	}
+	if srcDir.Items[0].Icon == nil || srcDir.Items[0].Icon.Color != "#8FA6B8" {
+		t.Fatalf("source folder icon lost: %+v", srcDir.Items[0].Icon)
+	}
+	if srcDir.Items[0].GroupID != "proj" || srcDir.Items[0].Layout == nil || srcDir.Items[0].Layout.X != 4 || srcDir.Items[0].Layout.Y != 3 {
+		t.Fatalf("source folder placement corrupted: %+v", srcDir.Items[0])
+	}
+
+	// Non-existent all-view item returns an error.
+	if _, err := svc.updateItemInput("all", collectionItemInput{
+		ID:      "all-does-not-exist",
+		Name:    "noop",
+		NameSet: true,
+		Target:  collectionTarget{Kind: "url", URL: "https://example.com"},
+	}); err == nil {
+		t.Fatal("expected error when updating missing all-view item")
+	}
+}

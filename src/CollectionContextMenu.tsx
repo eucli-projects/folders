@@ -201,7 +201,7 @@ function DesktopEntryMenuItems(props: {
         <ListItemIcon><OpenInNewRoundedIcon fontSize="small" /></ListItemIcon>
         <ListItemText>打开</ListItemText>
       </MenuItem>
-      {item ? <ItemEditMenuItem item={item} isAllView={props.isAllView} onEdit={props.onEdit} /> : null}
+      {item ? <ItemEditMenuItem item={item} onEdit={props.onEdit} /> : null}
       {container ? <MenuItem onClick={() => props.onEditContainer(container)}>
         <ListItemIcon><Inventory2RoundedIcon fontSize="small" /></ListItemIcon>
         <ListItemText>编辑收纳夹</ListItemText>
@@ -239,7 +239,7 @@ function ContainerItemMenuItems(props: {
         <ListItemIcon><OpenInNewRoundedIcon fontSize="small" /></ListItemIcon>
         <ListItemText>打开</ListItemText>
       </MenuItem>
-      <ItemEditMenuItem item={props.item} isAllView={props.isAllView} onEdit={props.onEdit} />
+      <ItemEditMenuItem item={props.item} onEdit={props.onEdit} />
       <MenuItem onClick={() => props.onRemoveFromContainer(props.item)}>
         <ListItemIcon><LogoutRoundedIcon fontSize="small" /></ListItemIcon>
         <ListItemText>移出到桌面</ListItemText>
@@ -254,8 +254,7 @@ function ContainerItemMenuItems(props: {
   )
 }
 
-function ItemEditMenuItem(props: { item: CollectionItem; isAllView: boolean; onEdit(item: CollectionItem): void }) {
-  if (props.isAllView) return null
+function ItemEditMenuItem(props: { item: CollectionItem; onEdit(item: CollectionItem): void }) {
   return (
     <MenuItem onClick={() => props.onEdit(props.item)}>
       <ListItemIcon><EditRoundedIcon fontSize="small" /></ListItemIcon>

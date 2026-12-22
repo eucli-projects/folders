@@ -41,3 +41,28 @@ test('cdp-page: chains locator descriptors cleanly and dispatches Space key even
   assert.equal(sent[0].params.code, 'Space')
   assert.equal(sent[1].params.type, 'keyUp')
 })
+
+test('cdp-page: click retries when target is temporarily occluded and succeeds once clear', async () => {
+  let evalCalls = 0
+  const mouseEvents = []
+  const fakeConnection = {
+    async send(method, params) {
+      if (method === 'Runtime.evaluate') {
+        evalCalls += 1
+        if (evalCalls === 1) {
+          return { result: { value: { ok: false, reason: '点击目标被遮挡（hit=DIV.MuiBackdrop-root）' } } }
+        }
+        return { result: { value: { ok: true, x: 120, y: 240 } } }
+      }
+      mouseEvents.push({ method, params })
+      return { result: {} }
+    },
+  }
+  const page = createCdpPage(fakeConnection)
+  await page.getByRole('button', { name: '选择图标', exact: true }).click({ timeout: 2_000 })
+  assert.equal(evalCalls, 2)
+  assert.equal(mouseEvents.length, 3)
+  assert.equal(mouseEvents[1].params.type, 'mousePressed')
+  assert.equal(mouseEvents[1].params.x, 120)
+  assert.equal(mouseEvents[1].params.y, 240)
+})

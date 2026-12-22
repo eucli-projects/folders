@@ -333,86 +333,130 @@ export function createCdpPage(connection, { evidenceDir, defaultTimeoutMs = DEFA
         const timeout = options.timeout ?? timeoutBudgetMs
         const button = options.button ?? 'left'
         const position = options.position ?? null
-        await waitForLocator(steps, { state: 'visible', timeout })
-        const point = await evalWithLocator(
-          steps,
-          `
-            const el = nodes.find(isVisible) || nodes[0];
-            if (!el) return null;
-            if (!extra.position) {
-              const r0 = el.getBoundingClientRect();
-              const outOfView = r0.bottom <= 0 || r0.top >= window.innerHeight || r0.right <= 0 || r0.left >= window.innerWidth;
-              if (outOfView && typeof el.scrollIntoView === 'function') {
-                el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+        const deadline = Date.now() + timeout
+        let lastReason = '元素未出现'
+        while (Date.now() < deadline) {
+          const probe = await evalWithLocator(
+            steps,
+            `
+              const el = nodes.find(isVisible) || null;
+              if (!el) return { ok: false, reason: '元素不可见' };
+              if (el.disabled || el.getAttribute('aria-disabled') === 'true') {
+                return { ok: false, reason: '元素处于禁用状态' };
               }
-            }
-            const rect = el.getBoundingClientRect();
-            const x = extra.position ? rect.left + extra.position.x : rect.left + rect.width / 2;
-            const y = extra.position ? rect.top + extra.position.y : rect.top + rect.height / 2;
-            return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
-          `,
-          { position },
-        )
-        if (!point) throw new Error(`定位器无法获取点击坐标：${JSON.stringify(steps)}`)
-        await dispatchMouseClick(connection, point.x, point.y, button)
+              if (!extra.position) {
+                const r0 = el.getBoundingClientRect();
+                const outOfView = r0.bottom <= 0 || r0.top >= window.innerHeight || r0.right <= 0 || r0.left >= window.innerWidth;
+                if (outOfView && typeof el.scrollIntoView === 'function') {
+                  el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+                }
+              }
+              const rect = el.getBoundingClientRect();
+              if (rect.width <= 0 || rect.height <= 0) {
+                return { ok: false, reason: '元素尺寸为空' };
+              }
+              const x = extra.position ? rect.left + extra.position.x : rect.left + rect.width / 2;
+              const y = extra.position ? rect.top + extra.position.y : rect.top + rect.height / 2;
+              const hit = document.elementFromPoint(x, y);
+              const label = el.closest('label');
+              const btnRoot = el.closest('.MuiButtonBase-root');
+              const unoccluded = Boolean(
+                hit && (
+                  hit === el ||
+                  el.contains(hit) ||
+                  hit.contains(el) ||
+                  (label && label.contains(hit)) ||
+                  (btnRoot && btnRoot.contains(hit))
+                )
+              );
+              if (!unoccluded) {
+                if (!extra.position && typeof el.scrollIntoView === 'function') {
+                  el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+                }
+                const hitDesc = hit ? (hit.tagName + (hit.className ? '.' + String(hit.className).trim().split(/\\s+/).slice(0, 2).join('.') : '')) : 'null';
+                return { ok: false, reason: '点击目标被遮挡（hit=' + hitDesc + '）' };
+              }
+              return { ok: true, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
+            `,
+            { position },
+          )
+          if (probe?.ok) {
+            await dispatchMouseClick(connection, probe.x, probe.y, button)
+            return
+          }
+          lastReason = probe?.reason || lastReason
+          await sleep(50)
+        }
+        throw new Error(`点击定位器超时（${timeout}ms，${lastReason}）：${JSON.stringify(steps)}`)
       },
       async fill(value, options = {}) {
         const timeout = options.timeout ?? timeoutBudgetMs
-        await waitForLocator(steps, { state: 'visible', timeout })
-        const ok = await evalWithLocator(
-          steps,
-          `
-            const el = nodes.find(isVisible) || nodes[0];
-            if (!el) return false;
-            const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-            const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-            if (typeof el.focus === 'function') el.focus();
-            if (setter) setter.call(el, extra.value);
-            else el.value = extra.value;
-            el.dispatchEvent(new Event('input', { bubbles: true }));
-            el.dispatchEvent(new Event('change', { bubbles: true }));
-            return true;
-          `,
-          { value: String(value) },
-        )
-        if (!ok) throw new Error(`定位器无法填充值：${JSON.stringify(steps)}`)
+        const deadline = Date.now() + timeout
+        let lastReason = '输入框不可见'
+        while (Date.now() < deadline) {
+          const probe = await evalWithLocator(
+            steps,
+            `
+              const el = nodes.find(isVisible) || null;
+              if (!el) return { ok: false, reason: '输入框不可见' };
+              if (el.disabled || el.readOnly || el.getAttribute('aria-disabled') === 'true') {
+                return { ok: false, reason: '输入框处于禁用或只读状态' };
+              }
+              const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+              const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+              if (typeof el.focus === 'function') el.focus();
+              if (setter) setter.call(el, extra.value);
+              else el.value = extra.value;
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+              return { ok: true };
+            `,
+            { value: String(value) },
+          )
+          if (probe?.ok) return
+          lastReason = probe?.reason || lastReason
+          await sleep(50)
+        }
+        throw new Error(`填充定位器超时（${timeout}ms，${lastReason}）：${JSON.stringify(steps)}`)
       },
       async check(options = {}) {
         const timeout = options.timeout ?? timeoutBudgetMs
-        await waitForLocator(steps, { state: 'visible', timeout })
-        if (await loc.isChecked()) return
-        await evalWithLocator(
-          steps,
-          `
-            const el = nodes.find(isVisible) || nodes[0];
-            if (!el) throw new Error('未找到可勾选元素');
-            el.click();
-            return true;
-          `,
-        )
         const deadline = Date.now() + timeout
         while (Date.now() < deadline) {
-          if (await loc.isChecked()) return
+          const ready = await evalWithLocator(
+            steps,
+            `
+              const el = nodes.find(isVisible) || null;
+              if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return { ready: false };
+              const checked = Boolean(el.checked || el.getAttribute('aria-checked') === 'true');
+              if (!checked) el.click();
+              return { ready: true, checked };
+            `,
+          )
+          if (ready?.ready) {
+            if (ready.checked || (await loc.isChecked())) return
+          }
           await sleep(50)
         }
         throw new Error(`勾选未生效：${JSON.stringify(steps)}`)
       },
       async uncheck(options = {}) {
         const timeout = options.timeout ?? timeoutBudgetMs
-        await waitForLocator(steps, { state: 'visible', timeout })
-        if (!(await loc.isChecked())) return
-        await evalWithLocator(
-          steps,
-          `
-            const el = nodes.find(isVisible) || nodes[0];
-            if (!el) throw new Error('未找到可取消勾选元素');
-            el.click();
-            return true;
-          `,
-        )
         const deadline = Date.now() + timeout
         while (Date.now() < deadline) {
-          if (!(await loc.isChecked())) return
+          const ready = await evalWithLocator(
+            steps,
+            `
+              const el = nodes.find(isVisible) || null;
+              if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return { ready: false };
+              const checked = Boolean(el.checked || el.getAttribute('aria-checked') === 'true');
+              if (checked) el.click();
+              return { ready: true, checked };
+            `,
+          )
+          if (ready?.ready) {
+            if (!ready.checked || !(await loc.isChecked())) return
+          }
           await sleep(50)
         }
         throw new Error(`取消勾选未生效：${JSON.stringify(steps)}`)

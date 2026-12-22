@@ -411,6 +411,7 @@ export function createCdpPage(connection, { evidenceDir, defaultTimeoutMs = DEFA
       },
       async fill(value, options = {}) {
         const timeout = options.timeout ?? timeoutBudgetMs
+        const text = String(value)
         const deadline = Date.now() + timeout
         let lastReason = '输入框不可见'
         while (Date.now() < deadline) {
@@ -422,19 +423,74 @@ export function createCdpPage(connection, { evidenceDir, defaultTimeoutMs = DEFA
               if (el.disabled || el.readOnly || el.getAttribute('aria-disabled') === 'true') {
                 return { ok: false, reason: '输入框处于禁用或只读状态' };
               }
-              const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-              const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+              const r1 = el.getBoundingClientRect();
+              if (r1.width <= 0 || r1.height <= 0) return { ok: false, reason: '输入框尺寸为空' };
+              for (let cur = el; cur && cur !== document.documentElement; cur = cur.parentElement) {
+                const opacity = parseFloat(getComputedStyle(cur).opacity);
+                if (!Number.isNaN(opacity) && opacity < 0.98) {
+                  return { ok: false, reason: '输入框仍在淡入动画中（opacity=' + opacity.toFixed(2) + '）' };
+                }
+              }
+              await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+              if (!el.isConnected || !isVisible(el)) return { ok: false, reason: '输入框在稳定帧后不可见' };
+              const r2 = el.getBoundingClientRect();
+              const stable =
+                Math.abs(r2.left - r1.left) <= 0.5 &&
+                Math.abs(r2.top - r1.top) <= 0.5 &&
+                Math.abs(r2.width - r1.width) <= 0.5 &&
+                Math.abs(r2.height - r1.height) <= 0.5;
+              if (!stable) return { ok: false, reason: '输入框位置或尺寸仍在动画变化中' };
+              if (typeof el.scrollIntoView === 'function') {
+                const outOfView = r2.bottom <= 0 || r2.top >= window.innerHeight || r2.right <= 0 || r2.left >= window.innerWidth;
+                if (outOfView) el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+              }
               if (typeof el.focus === 'function') el.focus();
-              if (setter) setter.call(el, extra.value);
-              else el.value = extra.value;
-              el.dispatchEvent(new Event('input', { bubbles: true }));
-              el.dispatchEvent(new Event('change', { bubbles: true }));
-              return { ok: true };
+              try {
+                if (typeof el.select === 'function') el.select();
+              } catch {
+                // 部分 input type 不支持 select()，交由下方 Ctrl+A 处理。
+              }
+              return { ok: true, focused: document.activeElement === el };
             `,
-            { value: String(value) },
           )
-          if (probe?.ok) return
-          lastReason = probe?.reason || lastReason
+          if (!probe?.ok) {
+            lastReason = probe?.reason || lastReason
+            await sleep(50)
+            continue
+          }
+          // 通过原生 CDP 键盘全选 + 退格 + Input.insertText 写入，确保 React 受控组件同步感知变更。
+          await connection.send('Input.dispatchKeyEvent', {
+            type: 'rawKeyDown',
+            modifiers: 2,
+            key: 'a',
+            code: 'KeyA',
+            windowsVirtualKeyCode: 65,
+            nativeVirtualKeyCode: 65,
+          })
+          await connection.send('Input.dispatchKeyEvent', {
+            type: 'keyUp',
+            modifiers: 2,
+            key: 'a',
+            code: 'KeyA',
+            windowsVirtualKeyCode: 65,
+            nativeVirtualKeyCode: 65,
+          })
+          await dispatchKey(connection, 'Backspace')
+          if (text.length > 0) {
+            await connection.send('Input.insertText', { text })
+          }
+          const verified = await evalWithLocator(
+            steps,
+            `
+              await new Promise((resolve) => requestAnimationFrame(resolve));
+              const el = nodes.find(isVisible) || nodes[0];
+              if (!el) return { matched: false, actual: null };
+              return { matched: el.value === extra.value, actual: el.value };
+            `,
+            { value: text },
+          )
+          if (verified?.matched) return
+          lastReason = `写入后值未匹配（want=${JSON.stringify(text)} got=${JSON.stringify(verified?.actual)}）`
           await sleep(50)
         }
         throw new Error(`填充定位器超时（${timeout}ms，${lastReason}）：${JSON.stringify(steps)}`)

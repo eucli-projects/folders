@@ -485,10 +485,29 @@ async function runVerification(options) {
   } catch (error) {
     keepOnFailure = true
     report.error = errorText(error)
+    if (connection) {
+      try {
+        report.failureDom = await evaluate(
+          connection,
+          `(() => ({
+            activeCategory: document.querySelector('[aria-label="收藏类别"] button[aria-pressed="true"]')?.getAttribute('aria-label') || null,
+            groupText: document.querySelector('[role="combobox"][aria-labelledby="folders-group-filter-label"]')?.textContent?.trim() || null,
+            tiles: Array.from(document.querySelectorAll('[aria-label^="打开："]')).map((el) => el.getAttribute('aria-label')),
+            dialogs: Array.from(document.querySelectorAll('[role="dialog"]')).map((el) => (el.querySelector('h2, h3')?.textContent || el.textContent || '').trim().slice(0, 80)),
+            toasts: Array.from(document.querySelectorAll('[data-toast]')).map((el) => (el.textContent || '').trim()),
+          }))()`,
+        )
+      } catch {
+        // 诊断采集失败不影响原始错误上报。
+      }
+    }
     report.finishedAt = new Date().toISOString()
     const reportPath = session.writeEvidenceJson(REPORT_FILE, report)
     process.stderr.write(`[verify-ui-light] 验收失败：${report.error}\n`)
     process.stderr.write(`[verify-ui-light] 已通过步骤：${JSON.stringify(report.steps)}\n`)
+    if (report.failureDom) {
+      process.stderr.write(`[verify-ui-light] 现场 DOM 诊断：${JSON.stringify(report.failureDom)}\n`)
+    }
     process.stderr.write(`[verify-ui-light] 留证报告：${reportPath}\n`)
     return 1
   } finally {

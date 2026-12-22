@@ -69,3 +69,26 @@ test('cdp-page: click retries when target is animating or occluded and succeeds 
   assert.equal(mouseEvents[1].params.x, 120)
   assert.equal(mouseEvents[1].params.y, 240)
 })
+
+test('cdp-page: fill uses native Ctrl+A, Backspace, and Input.insertText and verifies resulting value', async () => {
+  const calls = []
+  let evalIndex = 0
+  const fakeConnection = {
+    async send(method, params) {
+      calls.push({ method, params })
+      if (method === 'Runtime.evaluate') {
+        evalIndex += 1
+        if (evalIndex === 1) return { result: { value: { ok: true, focused: true } } }
+        return { result: { value: { matched: true, actual: '全部桌面已编辑' } } }
+      }
+      return { result: {} }
+    },
+  }
+  const page = createCdpPage(fakeConnection)
+  await page.getByLabel('名称').fill('全部桌面已编辑', { timeout: 2_000 })
+  const methods = calls.map((c) => c.method)
+  assert.ok(methods.includes('Input.insertText'))
+  const insertCall = calls.find((c) => c.method === 'Input.insertText')
+  assert.equal(insertCall.params.text, '全部桌面已编辑')
+  assert.equal(evalIndex, 2)
+})

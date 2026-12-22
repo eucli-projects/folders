@@ -247,7 +247,7 @@ export function createCdpPage(connection, { evidenceDir, defaultTimeoutMs = DEFA
   let timeoutBudgetMs = defaultTimeoutMs
 
   async function evalWithLocator(steps, bodySource, extraArg = null) {
-    const expr = `((steps, extra) => {
+    const expr = `(async (steps, extra) => {
       const resolved = (${RESOLVE_LOCATOR_SOURCE})(steps);
       const { nodes, isVisible } = resolved;
       ${bodySource}
@@ -351,9 +351,29 @@ export function createCdpPage(connection, { evidenceDir, defaultTimeoutMs = DEFA
                   el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
                 }
               }
-              const rect = el.getBoundingClientRect();
-              if (rect.width <= 0 || rect.height <= 0) {
+              const rect1 = el.getBoundingClientRect();
+              if (rect1.width <= 0 || rect1.height <= 0) {
                 return { ok: false, reason: '元素尺寸为空' };
+              }
+              const isHiddenCheckbox = el.tagName === 'INPUT' && el.type === 'checkbox';
+              for (let cur = isHiddenCheckbox ? el.parentElement : el; cur && cur !== document.documentElement; cur = cur.parentElement) {
+                const opacity = parseFloat(getComputedStyle(cur).opacity);
+                if (!Number.isNaN(opacity) && opacity < 0.98) {
+                  return { ok: false, reason: '元素仍在淡入动画中（opacity=' + opacity.toFixed(2) + '）' };
+                }
+              }
+              await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+              if (!el.isConnected || !isVisible(el)) {
+                return { ok: false, reason: '元素在稳定帧后不可见' };
+              }
+              const rect = el.getBoundingClientRect();
+              const stable =
+                Math.abs(rect.left - rect1.left) <= 0.5 &&
+                Math.abs(rect.top - rect1.top) <= 0.5 &&
+                Math.abs(rect.width - rect1.width) <= 0.5 &&
+                Math.abs(rect.height - rect1.height) <= 0.5;
+              if (!stable) {
+                return { ok: false, reason: '元素位置或尺寸仍在动画变化中' };
               }
               const x = extra.position ? rect.left + extra.position.x : rect.left + rect.width / 2;
               const y = extra.position ? rect.top + extra.position.y : rect.top + rect.height / 2;

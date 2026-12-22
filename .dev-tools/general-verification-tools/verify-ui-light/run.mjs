@@ -488,6 +488,7 @@ async function runVerification(options) {
     report.finishedAt = new Date().toISOString()
     const reportPath = session.writeEvidenceJson(REPORT_FILE, report)
     process.stderr.write(`[verify-ui-light] 验收失败：${report.error}\n`)
+    process.stderr.write(`[verify-ui-light] 已通过步骤：${JSON.stringify(report.steps)}\n`)
     process.stderr.write(`[verify-ui-light] 留证报告：${reportPath}\n`)
     return 1
   } finally {

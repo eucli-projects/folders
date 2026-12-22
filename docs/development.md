@@ -25,18 +25,21 @@ pnpm run apps:version:check  # 校验版本号一致性
 | --- | --- |
 | `node scripts/run-eucli-actions.mjs --list` | 查看全部可用动作名 |
 | `node scripts/run-eucli-actions.mjs verify-static` | 静态门禁：TS/ESLint/Go Lint/Clippy + 密钥扫描 + 版本一致性 |
-| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（构建脚本、前端、布局分组、Go、CLI 与联测、Rust、属性、工具与自隔离公共层单测） |
-| `node scripts/run-eucli-actions.mjs verify-instances` | 实机全链路验收：双实例自隔离、测试数据真机 RPC、轻量界面与属性探索、静默桌面实机 |
+| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（构建脚本、前端、布局分组、Go、CLI 与联测、Rust、属性、工具、`localinst` 与 `ci-route` 自测） |
+| `node scripts/run-eucli-actions.mjs verify-instances` | 默认路由到云端 CI 执行实机全链路验收（未提交/未推送时拦截并提示） |
+| `node scripts/run-eucli-actions.mjs verify-instances-local` | 本机兜底：实机全链路验收（双实例自隔离、测试数据真机 RPC、轻量界面与属性探索、静默桌面实机） |
 | `node scripts/run-eucli-actions.mjs package` | 正式编译并装配 Windows 商店基础成品包（zip） |
 | `node scripts/run-eucli-actions.mjs ci-status` | 查看最近 5 次云端 CI 运行状态（`gh run list --limit 5`） |
 | `node scripts/run-eucli-actions.mjs ci-watch` | 每 30 秒轮询跟踪云端 CI 直到结束并透传退出码（`gh run watch --interval 30 --exit-status`） |
 | `eucli-run run folders verify-fast` | 本地快速闭环：静态检查 + 属性单测 + CLI 联调 + 轻量界面验收 |
-| `eucli-run run folders verify-all` | 全量闭环：静态 + 全部单测 + 实机全链路验收（`verify-instances`） |
+| `eucli-run run folders verify-all` | 默认路由到云端 CI 执行全量闭环（复用已有结果或按 30 秒间隔接管） |
+| `eucli-run run folders verify-all-local` | 本机兜底：全量闭环（`verify-static` → `verify-unit` → `verify-instances-local`） |
 | `eucli-run run folders testdata-list` | 查看测试数据生成器预设与主题清单 |
 
 底层 `atom-*` 原子只做一件事、可独立直调；上层 `verify-*` 仅按动作名引用并自由叠层串行编排，真实动作与契约以 `eucli-run.json` 为准。各工具的参数、用法与细节见对应说明（父只指路，子讲细节）：
 
 - [开发工具总览](../.dev-tools/README.md)
+- [默认云端 CI 路由器](../.dev-tools/ci-route/README.md)
 - [长期验证原子与封装入口](../.dev-tools/general-verification-tools/README.md)
 - [测试数据生成器](../.dev-tools/eucli-testdata/README.md)
 
@@ -44,7 +47,7 @@ pnpm run apps:version:check  # 校验版本号一致性
 
 仓库通过 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 GitHub Actions `windows-latest` 上运行薄外壳云端验证（直接调用 `node scripts/run-eucli-actions.mjs`）：
 
-- **云端全链路自动执行**：`verify-static`（静态检查、密钥扫描、版本校验）→ `verify-unit`（全量单测、布局分组、CLI 联测、属性测试与自隔离公共层单测）→ `package`（Windows 正式编译、元数据核验与成品 zip 打包）→ `verify-instances`（零外部依赖自隔离双实例自检、测试数据真机 RPC、无头原生 CDP 轻量界面与属性探索、静默桌面实机验收）→ 上传 14 天构建产物 `folders-windows`。
+- **云端全链路自动执行**：`verify-static`（静态检查、密钥扫描、版本校验）→ `verify-unit`（全量单测、布局分组、CLI 联测、属性测试、自隔离公共层与 `ci-route` 单测）→ `package`（Windows 正式编译、元数据核验与成品 zip 打包）→ `verify-instances-local`（`runner.os == 'Windows'`，零外部依赖自隔离双实例自检、测试数据真机 RPC、无头原生 CDP 轻量界面与属性探索、静默桌面实机验收，避免触发 `ci-route` 防递归守卫）→ 上传 14 天构建产物 `folders-windows`。
 
 推荐日常协作流程：
 
@@ -66,4 +69,4 @@ gh pr create --base main --head feat/your-feature
 
 <!-- edm-dep: package.json @ 397768611882 -->
 <!-- edm-dep: fw-app.json @ a56e931afa64 -->
-<!-- edm-dep: eucli-run.json @ 94e08c9e5b4d -->
+<!-- edm-dep: eucli-run.json @ 5b70a54888fb -->

@@ -23,10 +23,12 @@
 | 封装 | 串行动作 | 用途 |
 | --- | --- | --- |
 | `verify-static` | `atom-static-lint` → `atom-secret-scan` → `atom-version-check` | 静态检查、密钥扫描与版本一致性 |
-| `verify-unit` | `atom-test-build` → `atom-test-unit` → `atom-test-layout` → `atom-test-go` → `atom-test-cli` → `atom-test-cli-integration` → `atom-test-rust` → `atom-test-property` → `atom-test-secret-scan` → `atom-test-testdata` → `atom-test-localinst` | 构建脚本单测、Vitest 单测、布局分组单测、Go 与 CLI 单测、真实 CLI 进程联测、Rust 单测、域属性单测、密钥扫描单测、测试数据生成器单测与自隔离公共层单测 |
+| `verify-unit` | `atom-test-build` → `atom-test-unit` → `atom-test-layout` → `atom-test-go` → `atom-test-cli` → `atom-test-cli-integration` → `atom-test-rust` → `atom-test-property` → `atom-test-secret-scan` → `atom-test-testdata` → `atom-test-localinst` → `atom-test-ci-route` | 构建脚本单测、Vitest 单测、布局分组单测、Go 与 CLI 单测、真实 CLI 进程联测、Rust 单测、域属性单测、密钥扫描单测、测试数据生成器单测、自隔离公共层与云端路由单测 |
 | `verify-ui-fast` | `atom-ui-light` → `atom-ui-property` | 轻量界面验收与界面级随机属性探索 |
-| `verify-instances` | `atom-verify-isolation` → `atom-inst-testdata` → `verify-ui-fast` → `atom-desktop-silent` | 实机全链路验收：自隔离自检、测试数据真机验收、界面快检与属性探索、静默桌面验收 |
-| `verify-all` | `verify-static` → `verify-unit` → `verify-instances` | 全量闭环：静态、单测与实机全链路验收 |
+| `verify-instances` | `ci-route`（默认路由至云端 CI） | 默认接管/触发云端 CI 实机全链路验收 |
+| `verify-instances-local` | `atom-verify-isolation` → `atom-inst-testdata` → `verify-ui-fast` → `atom-desktop-silent` | 本机兜底与 Windows 云端 CI 实际执行的实机全链路验收：自隔离自检、测试数据真机验收、界面快检与属性探索、静默桌面验收 |
+| `verify-all` | `ci-route`（默认路由至云端 CI） | 默认接管/触发云端 CI 全量闭环验收 |
+| `verify-all-local` | `verify-static` → `verify-unit` → `verify-instances-local` | 本机兜底的全量闭环：静态、单测与实机全链路验收 |
 | `verify-fast` | `verify-static` → `atom-test-property` → `atom-test-cli-integration` → `atom-ui-light` | 静态检查、域属性单测与CLI 联调和轻量界面验收的快速回归 |
 
 密钥扫描相关动作：
@@ -57,4 +59,4 @@ eucli-run run folders verify-unit
 
 封装统一由仓库内置的零依赖动作执行器 `scripts/run-eucli-actions.mjs` 驱动：只按动作名从 `eucli-run.json` 取值并串行执行，支持封装嵌套调用、以调用栈阻止循环引用，任一动作失败立即透传退出码；与 GitHub Actions Windows 云端 CI 共享同一套执行语义。
 
-<!-- edm-dep: eucli-run.json @ 94e08c9e5b4d -->
+<!-- edm-dep: eucli-run.json @ 5b70a54888fb -->

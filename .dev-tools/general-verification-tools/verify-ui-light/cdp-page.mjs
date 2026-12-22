@@ -384,7 +384,6 @@ export function createCdpPage(connection, { evidenceDir, defaultTimeoutMs = DEFA
                 hit && (
                   hit === el ||
                   el.contains(hit) ||
-                  hit.contains(el) ||
                   (label && label.contains(hit)) ||
                   (btnRoot && btnRoot.contains(hit))
                 )

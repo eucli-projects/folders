@@ -1,8 +1,11 @@
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { devServerPort } from './scripts/lib/launch-config.mjs'
 
+const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const DEV_ENDPOINT_PATH = '/__folders_dev_endpoint'
 
 // 开发期只读桥接：仅当 dev-web-harness 注入了后台地址与令牌时，
@@ -37,12 +40,13 @@ function foldersDevEndpointPlugin(): Plugin {
 }
 
 export default defineConfig({
+  cacheDir: process.env.FOLDERS_VITE_CACHE_DIR || path.join(ROOT_DIR, 'node_modules/.vite'),
   clearScreen: false,
   plugins: [react(), foldersDevEndpointPlugin()],
   server: {
     host: '127.0.0.1',
     // 端口取自启动配置（launch/launch.local.json 的 devServerPort），缺省 1435；
-    // 托管快检档由 Vite 命令行 --port 覆盖为租约动态端口。
+    // 隔离验收由 Vite 命令行 --port 覆盖为动态端口。
     port: devServerPort(),
     strictPort: true,
     // 构建产物与 Rust / Go 源码不参与前端监听，缩短首屏加载时的扫描耗时。

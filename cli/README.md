@@ -16,7 +16,7 @@ folders-cli group list --category all
 folders-cli item search "文档" --json
 ```
 
-配置默认保存在可执行文件旁的 `config.json`，其中包含明文 Key，切勿分享或提交。`config show` 仅显示掩码。每份配置对应一个本机实例；使用 `--config <路径>` 切换，每次调用也可临时传入连接参数。修改服务端口或 Key 后，需要更新 CLI 连接配置。
+配置默认保存在可执行文件旁的 `config.json`，其中包含明文 Key，切勿分享或提交。`config show` 仅显示掩码。每份配置对应一个本机实例；支持 `--config` / `FOLDERS_CLI_CONFIG` 切换配置文件，以及 `--port`/`--key`（或 `FOLDERS_CLI_PORT`/`FOLDERS_CLI_KEY`）临时覆盖连接参数（优先级严格为 `CLI > Env > config.json > 默认值`）。修改服务端口或 Key 后，需要更新 CLI 连接配置。
 
 ## 网址名称与图标
 

@@ -494,22 +494,26 @@ func main() {
 
 func run() error {
 	_ = os.Unsetenv(webview2UserDataFolderEnv)
-	token := strings.TrimSpace(os.Getenv("FW_APP_SESSION_TOKEN"))
-	if token == "" {
-		return errors.New("folders backend missing FW_APP_SESSION_TOKEN")
-	}
-
-	svc, err := newService()
+	cfg, err := parseRuntimeConfig(os.Args[1:], os.LookupEnv)
 	if err != nil {
 		return err
 	}
+
+	dirLock, err := acquireDataDirLock(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dirLock.Close() }()
+
+	svc := &service{dataDir: cfg.DataDir}
 	if err := svc.ensureReady(); err != nil {
 		return err
 	}
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	bindAddr := fmt.Sprintf("127.0.0.1:%d", cfg.Port)
+	listener, err := net.Listen("tcp", bindAddr)
 	if err != nil {
-		return fmt.Errorf("failed to bind local websocket: %w", err)
+		return fmt.Errorf("failed to bind local websocket %s: %w", bindAddr, err)
 	}
 
 	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
@@ -519,7 +523,7 @@ func run() error {
 			svc.handleAssetBundlePreflight(w, r)
 			return
 		}
-		if r.URL.Query().Get("token") != token {
+		if r.URL.Query().Get("token") != cfg.Token {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}

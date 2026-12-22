@@ -1,5 +1,5 @@
 // End-to-end verification of binary icon bundle preloading and zero-network instant group switching.
-// Each browser step is self-contained: playwright-cli evaluates only scenario.toString().
+// Each browser step runs through the native CDP page driver.
 
 async function seedUniqueIconInDefaultGroupStep(page, { base, itemName }) {
   const button = name => page.getByRole('button', { name, exact: true })
@@ -122,8 +122,8 @@ async function verifyPreloadedGroupSwitchStep(page, { itemName }) {
 
 export async function verifyIconPreloadOnGroupSwitch({ driver, reload, steps, website }) {
   const itemName = '预加载图标样本'
-  driver.step(seedUniqueIconInDefaultGroupStep, { base: website, itemName })
+  await driver.step(seedUniqueIconInDefaultGroupStep, { base: website, itemName })
   await reload()
-  driver.step(verifyPreloadedGroupSwitchStep, { itemName })
+  await driver.step(verifyPreloadedGroupSwitchStep, { itemName })
   steps.push('icon-preload-zero-network-group-switch')
 }

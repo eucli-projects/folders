@@ -1,53 +1,63 @@
 #!/usr/bin/env node
-// verify-ui-light：folders 轻量快检档界面自动化验收原子。
+// verify-ui-light：folders 轻量快检档界面自动化验收原子（零外部依赖原生 CDP + 仓内自隔离会话）。
 //
-// 外层模式（默认）：在 os.tmpdir() 现场编译最新 folders-backend.exe（或复用
-// --backend-exe），再通过 eucli-inst run 托管 launch/eucli-inst.toml，把真实
-// 后台与 Vite 开发服务器拉进租约隔离目录；随后核验零污染标记、租约回收、
-// 截图与内层报告。
-//
-// 内层模式（--inner）：由 eucli-inst 在被测命令中执行，以无头 playwright-cli
-// 驱动真实页面完成核心交互与持久化回环，全程工作目录为 EUCLI_INST_EVIDENCE_DIR。
-// 所有等待都是带上限超时的条件轮询，绝不盲目 sleep；finally 必关闭无头浏览器。
-
+// 在临时隔离会话内编译（或复用）Go 侧车、拉起 dev-web-harness 与本机确定性测试站点，
+// 用无头 Chromium/Edge 经原生 CDP 驱动真实页面，完成分类切换、分组创建持久化、外部控制与
+// 真实 CLI 联动、网页元数据、悬浮提示、键盘导航、多分组弹窗滚动、四分类记忆、全部视图
+// 编辑与批量图标预加载验收；结束后硬核验端口关闭、哨兵主目录全空与源码工作区零污染。
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import process from 'node:process'
+import { fileURLToPath } from 'node:url'
+import {
+  addInitScript,
+  attachPageTarget,
+  captureScreenshot,
+  collectDiagnostics,
+  createSession,
+  evaluate,
+  launchHeadlessBrowser,
+  navigate,
+  reload,
+  reserveLoopbackPorts,
+  resolveBrowserExecutable,
+  samePath,
+  setViewport,
+  waitForCondition,
+  waitForPageTarget,
+} from '../../common/localinst/index.mjs'
+import { createCdpPage } from './cdp-page.mjs'
 import { verifyCategoryMemoryAndAllEdit } from './category-memory-and-all-edit.mjs'
 import { verifyExternalGroups } from './external-groups.mjs'
 import { verifyGroupDialogScroll } from './group-scroll.mjs'
 import { verifyIconPreloadOnGroupSwitch } from './icon-preload.mjs'
 import { verifyKeyboardNavigation, verifyKeyboardOriginPersisted } from './keyboard-nav.mjs'
-import { verifyToastGeometry } from './toast.mjs'
 import { customAndRefresh, pasteURLs } from './metadata.mjs'
-import { spawn, spawnSync } from 'node:child_process'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import process from 'node:process'
-import { fileURLToPath } from 'node:url'
+import { verifyToastGeometry } from './toast.mjs'
 
-const SCRIPT_PATH = fileURLToPath(import.meta.url)
-const SCRIPT_DIR = path.dirname(SCRIPT_PATH)
-// 从 .dev-tools/general-verification-tools/verify-ui-light/ 上溯 3 级即仓库根。
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..', '..')
-const MANIFEST_REL = 'launch/eucli-inst.toml'
+const HARNESS_SCRIPT = path.join(REPO_ROOT, 'scripts', 'dev-web-harness.mjs')
+const WEBSITE_SCRIPT = path.join(SCRIPT_DIR, 'website.mjs')
+const IS_WINDOWS = process.platform === 'win32'
+
+const DEV_ENDPOINT_ROUTE = '/__folders_dev_endpoint'
+const SIDECAR_EXE_NAME = IS_WINDOWS ? 'folders-backend.exe' : 'folders-backend'
 const REPORT_FILE = 'verify-ui-light.report.json'
 const SCREENSHOT_FILE = 'ui-light-verified.png'
 const GROUP_NAME = '烟测分组-01'
 const VIEWPORT = { width: 1280, height: 800 }
-const IS_WINDOWS = process.platform === 'win32'
-const COMMAND_TIMEOUT_MS = 120_000
-const UI_READY_TIMEOUT_MS = 30_000
-const STEP_TIMEOUT_MS = 20_000
 
-class ToolError extends Error {
-  constructor(message) {
-    super(message)
-    this.name = 'ToolError'
-  }
-}
+const HELP_TEXT = `轻量快检档界面自动化验收（verify-ui-light）
 
-// ---------------------------------------------------------------------------
-// 通用工具
-// ---------------------------------------------------------------------------
+用法：
+  node .dev-tools/general-verification-tools/verify-ui-light/run.mjs [选项]
+
+选项：
+  --backend-exe <path>  复用指定 ${SIDECAR_EXE_NAME}；缺省在隔离临时目录现场编译
+  -h, --help            显示本帮助
+`
 
 function log(message) {
   process.stdout.write(`[verify-ui-light] ${message}\n`)
@@ -57,322 +67,58 @@ function errorText(error) {
   return String(error?.message || error || '未知错误')
 }
 
-function truncate(text, limit = 4000) {
-  const value = String(text || '')
-  return value.length > limit ? `${value.slice(0, limit)}\n...（已截断，共 ${value.length} 字符）` : value
-}
-
-function delay(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms))
-}
-
-async function waitFor(description, probe, timeoutMs = STEP_TIMEOUT_MS) {
-  const deadline = Date.now() + timeoutMs
-  let lastDetail = '条件暂不满足'
-  while (Date.now() < deadline) {
-    try {
-      const value = await probe()
-      if (value) return value
-    } catch (error) {
-      lastDetail = errorText(error)
-    }
-    await delay(250)
-  }
-  throw new ToolError(`等待「${description}」超时（${timeoutMs}ms）：${lastDetail}`)
-}
-
-function runSync(command, args, options = {}) {
-  const result = spawnSync(command, args, {
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: COMMAND_TIMEOUT_MS,
-    ...options,
-  })
-  if (result.error) throw new ToolError(`无法执行 ${command}：${errorText(result.error)}`)
-  return result
-}
-
-function normalizedPath(value) {
-  const resolved = path.resolve(String(value))
-  return IS_WINDOWS ? resolved.toLowerCase() : resolved
-}
-
 function parseArgs(argv) {
-  const options = { backendExe: '', inner: false }
+  const options = { backendExe: '', help: false }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
-    if (arg === '--inner') {
-      options.inner = true
-      continue
-    }
     if (arg === '--backend-exe') {
       const value = argv[index + 1]
-      if (!value || value.startsWith('--')) throw new ToolError('参数 --backend-exe 缺少取值')
+      if (!value || value.startsWith('-')) throw new Error('参数 --backend-exe 缺少取值')
       options.backendExe = value
       index += 1
       continue
     }
     if (arg === '-h' || arg === '--help') {
-      process.stdout.write([
-        '用法：node .dev-tools/general-verification-tools/verify-ui-light/run.mjs [--backend-exe <path>]',
-        '说明：默认在系统临时目录现场编译最新 folders-backend.exe，并由 eucli-inst 托管完整快检链路。',
-        '',
-      ].join('\n'))
-      process.exit(0)
+      options.help = true
+      continue
     }
-    throw new ToolError(`未知参数：${arg}`)
+    throw new Error(`未知参数：${arg}；使用 --help 查看用法`)
   }
   return options
 }
 
-// ---------------------------------------------------------------------------
-// 外层模式：编译后台、托管运行与硬核验
-// ---------------------------------------------------------------------------
-
-function buildBackendToTemp() {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'folders-ui-light-backend-'))
-  const backendExe = path.join(tempDir, IS_WINDOWS ? 'folders-backend.exe' : 'folders-backend')
-  log(`未传入 --backend-exe，现场编译最新后台：go -C backend-go build -o ${backendExe}`)
+function buildBackend(tempDir) {
+  const backendExe = path.join(tempDir, SIDECAR_EXE_NAME)
+  log('编译最新 Go 侧车到临时目录')
   const result = spawnSync('go', ['-C', 'backend-go', 'build', '-o', backendExe, '.'], {
     cwd: REPO_ROOT,
     stdio: 'inherit',
     windowsHide: true,
   })
-  if (result.error) throw new ToolError(`无法执行 go build：${errorText(result.error)}`)
-  if (result.status !== 0) throw new ToolError(`go -C backend-go build 失败（退出码 ${result.status}）`)
-  if (!fs.existsSync(backendExe)) throw new ToolError(`后台编译产物不存在：${backendExe}`)
-  return { tempDir, backendExe }
+  if (result.error) throw new Error(`无法启动 go build：${result.error.message}`)
+  if (result.status !== 0) throw new Error(`go build 失败（退出码 ${result.status}）`)
+  if (!fs.existsSync(backendExe)) throw new Error(`go build 未产出侧车：${backendExe}`)
+  return backendExe
 }
 
-function parseEvidenceDir(output) {
-  const match = output.match(/^\s*evidence:\s*(.+?)\s*$/m)
-  if (!match) throw new ToolError(`无法从 eucli-inst 输出解析 evidence 目录：\n${truncate(output)}`)
-  return path.resolve(match[1])
-}
+const INIT_ERROR_CAPTURE_SCRIPT = `
+window.__foldersVerify = { consoleErrors: [], pageErrors: [], rejections: [] }
+window.addEventListener('error', (event) => {
+  const message = event && event.message ? event.message : '页面错误'
+  window.__foldersVerify.pageErrors.push(String(message))
+})
+window.addEventListener('unhandledrejection', (event) => {
+  const reason = event && event.reason
+  window.__foldersVerify.rejections.push(String((reason && reason.message) || reason || '未处理的 Promise 拒绝'))
+})
+`
 
-function parseLeaseId(output) {
-  const match = output.match(/run finished: lease\s+(\S+)/)
-  if (!match) throw new ToolError(`无法从 eucli-inst 输出解析租约编号：\n${truncate(output)}`)
-  return match[1]
-}
-
-function runManagedInstance(backendExe) {
-  const args = [
-    'run',
-    '--repo', REPO_ROOT,
-    '--manifest', MANIFEST_REL,
-    '--var', `backend_exe=${backendExe}`,
-    '--',
-    process.execPath,
-    SCRIPT_PATH,
-    '--inner',
-  ]
-  log(`托管运行：eucli-inst ${args.join(' ')}`)
-  const child = spawn('eucli-inst', args, {
-    cwd: REPO_ROOT,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
-  })
-  let output = ''
-  child.stdout.on('data', chunk => {
-    output += String(chunk)
-    process.stdout.write(chunk)
-  })
-  child.stderr.on('data', chunk => {
-    output += String(chunk)
-    process.stderr.write(chunk)
-  })
-  return new Promise((resolve, reject) => {
-    child.once('error', error => reject(new ToolError(`无法执行 eucli-inst：${errorText(error)}`)))
-    child.once('exit', status => resolve({ status, output }))
-  })
-}
-
-function assertLeaseReclaimed(leaseId) {
-  const result = runSync('eucli-inst', ['ls', '--json'], { cwd: REPO_ROOT })
-  if (result.status !== 0) {
-    throw new ToolError(`eucli-inst ls --json 失败（退出码 ${result.status}）：\n${truncate(result.stderr)}`)
-  }
-  let payload = null
-  try {
-    payload = JSON.parse(result.stdout)
-  } catch (error) {
-    throw new ToolError(`eucli-inst ls --json 输出不是合法 JSON：${errorText(error)}\n${truncate(result.stdout)}`)
-  }
-  if (JSON.stringify(payload).includes(leaseId)) {
-    throw new ToolError(`租约 ${leaseId} 仍出现在 eucli-inst ls 中，未彻底回收`)
-  }
-  log(`租约回收确认：${leaseId} 已不在 eucli-inst ls 中`)
-}
-
-function assertEvidence(evidenceDir) {
-  const screenshotPath = path.join(evidenceDir, SCREENSHOT_FILE)
-  const reportPath = path.join(evidenceDir, REPORT_FILE)
-  if (!fs.existsSync(screenshotPath)) throw new ToolError(`缺少截图：${screenshotPath}`)
-  const screenshotSize = fs.statSync(screenshotPath).size
-  if (screenshotSize <= 1024) throw new ToolError(`截图小于 1KB：${screenshotPath}（${screenshotSize} 字节）`)
-  if (!fs.existsSync(reportPath)) throw new ToolError(`缺少内层报告：${reportPath}`)
-  let report = null
-  try {
-    report = JSON.parse(fs.readFileSync(reportPath, 'utf8'))
-  } catch (error) {
-    throw new ToolError(`内层报告不是合法 JSON：${errorText(error)}`)
-  }
-  if (report.ok !== true) throw new ToolError(`内层报告未通过：${truncate(JSON.stringify(report, null, 2))}`)
-  log(`留证核验通过：截图 ${screenshotSize} 字节；报告 ok=true`)
-  return report
-}
-
-async function runOuter(options) {
-  let ownedTempDir = ''
-  let backendExe = options.backendExe ? path.resolve(options.backendExe) : ''
-  try {
-    if (!backendExe) {
-      const built = buildBackendToTemp()
-      ownedTempDir = built.tempDir
-      backendExe = built.backendExe
-    } else {
-      if (!fs.existsSync(backendExe)) throw new ToolError(`--backend-exe 指定的文件不存在：${backendExe}`)
-      log(`复用调用方提供的后台：${backendExe}`)
-    }
-
-    const { status, output } = await runManagedInstance(backendExe)
-    if (status !== 0) throw new ToolError(`eucli-inst 托管运行失败（退出码 ${status}）`)
-    if (!output.includes('protect: clean')) throw new ToolError('eucli-inst 输出缺少 protect: clean')
-
-    const leaseId = parseLeaseId(output)
-    const evidenceDir = parseEvidenceDir(output)
-    log(`租约：${leaseId}`)
-    log(`证据目录：${evidenceDir}`)
-
-    assertLeaseReclaimed(leaseId)
-    const report = assertEvidence(evidenceDir)
-    log(`PASS：轻量快检档界面验收通过（webPort=${report.webPort}，URL=${report.endpoint?.url || '未知'}）`)
-  } finally {
-    if (ownedTempDir) {
-      try {
-        fs.rmSync(ownedTempDir, { recursive: true, force: true })
-        log(`已清理临时后台目录：${ownedTempDir}`)
-      } catch (error) {
-        log(`警告：清理临时后台目录失败：${errorText(error)}`)
-      }
-    }
-  }
-}
-
-// ---------------------------------------------------------------------------
-// 内层模式：无头 playwright-cli 驱动真实页面
-// ---------------------------------------------------------------------------
-
-function requireEnv(name) {
-  const value = String(process.env[name] || '').trim()
-  if (!value) throw new ToolError(`内层模式缺少环境变量 ${name}`)
-  return value
-}
-
-function requireDirectoryEnv(name) {
-  const value = path.resolve(requireEnv(name))
-  if (!fs.existsSync(value) || !fs.statSync(value).isDirectory()) {
-    throw new ToolError(`${name} 指向的目录不存在：${value}`)
-  }
-  return value
-}
-
-function findOnPath(names) {
-  const directories = String(process.env.PATH || '').split(path.delimiter)
-  for (const directory of directories) {
-    if (!directory) continue
-    for (const name of names) {
-      const candidate = path.join(directory, name)
-      if (fs.existsSync(candidate)) return candidate
-    }
-  }
-  return ''
-}
-
-function jsEntryFromShim(shimPath) {
-  let text = ''
-  try {
-    text = fs.readFileSync(shimPath, 'utf8')
-  } catch {
-    return ''
-  }
-  const matches = [...text.matchAll(/"([^"\r\n]*\.js)"/g)].map(match => match[1])
-  for (const candidate of matches.reverse()) {
-    const expanded = candidate.replace(/%~dp0%?|%dp0%/gi, `${path.dirname(shimPath)}${path.sep}`)
-    const resolved = path.isAbsolute(expanded) ? expanded : path.resolve(path.dirname(shimPath), expanded)
-    if (resolved.endsWith('.js') && fs.existsSync(resolved)) return resolved
-  }
-  return ''
-}
-
-function resolvePlaywrightCli() {
-  const override = String(process.env.PLAYWRIGHT_CLI_JS || '').trim()
-  if (override) {
-    const resolved = path.resolve(override)
-    if (!fs.existsSync(resolved)) throw new ToolError(`PLAYWRIGHT_CLI_JS 指向的入口不存在：${resolved}`)
-    return resolved
-  }
-  const shim = findOnPath(['playwright-cli.cmd', 'playwright-cli.bat', 'playwright-cli'])
-  if (shim) {
-    const entry = jsEntryFromShim(shim)
-    if (entry) return entry
-  }
-  const directories = String(process.env.PATH || '').split(path.delimiter)
-  for (const directory of directories) {
-    if (!directory) continue
-    const candidate = path.join(directory, 'node_modules', '@playwright', 'cli', 'playwright-cli.js')
-    if (fs.existsSync(candidate)) return candidate
-  }
-  throw new ToolError('找不到 playwright-cli：请确认它已加入 PATH，或通过 PLAYWRIGHT_CLI_JS 指定入口')
-}
-
-function sanitizeSessionName(value) {
-  return String(value).replace(/[^A-Za-z0-9_-]/g, '-')
-}
-
-function readEvalResult(result, label) {
-  const text = String(result.stdout || '')
-  const marker = '### Result'
-  const markerIndex = text.lastIndexOf(marker)
-  if (markerIndex < 0) {
-    throw new ToolError(`playwright-cli 未返回「${label}」结果：\n${truncate(text)}\n${truncate(result.stderr)}`)
-  }
-  let content = text.slice(markerIndex + marker.length)
-  const nextSection = content.search(/\n### /)
-  if (nextSection >= 0) content = content.slice(0, nextSection)
-  content = content.trim()
-  try {
-    return JSON.parse(content)
-  } catch (error) {
-    throw new ToolError(`「${label}」结果不是合法 JSON：${errorText(error)}\n${truncate(content)}`)
-  }
-}
-
-const INSTALL_ERROR_LISTENERS = `() => {
-  window.__foldersVerify = { consoleErrors: [], pageErrors: [], rejections: [] }
-  window.addEventListener('error', event => {
-    const message = event && event.message ? event.message : '页面错误'
-    window.__foldersVerify.pageErrors.push(String(message))
-  })
-  window.addEventListener('unhandledrejection', event => {
-    const reason = event && event.reason
-    window.__foldersVerify.rejections.push(String((reason && reason.message) || reason || '未处理的 Promise 拒绝'))
-  })
-  const originalError = console.error
-  console.error = (...args) => {
-    window.__foldersVerify.consoleErrors.push(args.map(item => String(item)).join(' '))
-    originalError.apply(console, args)
-  }
-  return true
-}`
-
-const READY_STATE_EXPRESSION = `() => {
-  const visible = element => Boolean(element && element.getClientRects().length > 0)
+const READY_STATE_EXPRESSION = `(() => {
+  const visible = (element) => Boolean(element && element.getClientRects().length > 0)
   const group = document.querySelector('[aria-label="收藏类别"]')
   const search = document.querySelector('input[placeholder="按名称或路径搜索"]')
-  const settings = Array.from(document.querySelectorAll('button')).find(element => (element.textContent || '').trim() === '设置')
-  const statusChips = Array.from(document.querySelectorAll('.MuiChip-root')).map(element => (element.textContent || '').trim())
+  const settings = Array.from(document.querySelectorAll('button')).find((el) => (el.textContent || '').trim() === '设置')
+  const statusChips = Array.from(document.querySelectorAll('.MuiChip-root')).map((el) => (el.textContent || '').trim())
   const blockingAlert = document.querySelector('[data-toast][role="alert"], [data-toast] [role="alert"], .MuiAlert-standardError, .MuiAlert-standardWarning, .MuiAlert-filledError, .MuiAlert-filledWarning')
   return {
     groupVisible: visible(group),
@@ -382,103 +128,83 @@ const READY_STATE_EXPRESSION = `() => {
     blockingAlert: blockingAlert ? (blockingAlert.textContent || '').trim() : '',
     url: location.href,
   }
-}`
+})()`
 
-const GROUP_EDITOR_EXPRESSION = `() => {
-  const labels = ['编辑分组', '新分组']
-  const button = Array.from(document.querySelectorAll('button')).find(element => labels.includes((element.textContent || '').trim()))
-  return button ? { label: (button.textContent || '').trim(), disabled: Boolean(button.disabled) } : null
-}`
+async function waitForDevEndpoint(webPort, dataDir, harness) {
+  const url = `http://127.0.0.1:${webPort}${DEV_ENDPOINT_ROUTE}`
+  return waitForCondition(
+    'dev-web 开发桥接端点',
+    async () => {
+      if (harness.exited()) {
+        throw new Error(`dev-web-harness 提前退出：\n${harness.stderr() || harness.stdout()}`)
+      }
+      let response
+      try {
+        response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(5_000) })
+      } catch {
+        return null
+      }
+      if (response.status !== 200) return null
+      const cacheControl = String(response.headers.get('cache-control') || '')
+      const contentType = String(response.headers.get('content-type') || '')
+      const payload = await response.json().catch(() => null)
+      if (!/\bno-store\b/i.test(cacheControl)) {
+        throw new Error(`开发桥接端点 Cache-Control 不是 no-store：${cacheControl}`)
+      }
+      if (!contentType.toLowerCase().includes('application/json')) {
+        throw new Error(`开发桥接端点 Content-Type 不是 JSON：${contentType}`)
+      }
+      if (typeof payload?.url !== 'string' || !payload.url.startsWith('ws://127.0.0.1:')) {
+        throw new Error(`开发桥接端点 url 不合法：${String(payload?.url)}`)
+      }
+      if (typeof payload?.token !== 'string' || !payload.token) {
+        throw new Error('开发桥接端点 token 缺失')
+      }
+      if (typeof payload?.dataDir !== 'string' || !samePath(payload.dataDir, dataDir)) {
+        throw new Error(`开发桥接端点 dataDir（${payload?.dataDir}）与隔离目录（${dataDir}）不同址`)
+      }
+      return { url: payload.url, dataDir: payload.dataDir, cacheControl }
+    },
+    { timeoutMs: 60_000, intervalMs: 250 },
+  )
+}
 
-function createPlaywrightDriver(playwrightCli, session, evidenceDir) {
-  function run(args, options = {}) {
-    const result = runSync(process.execPath, [playwrightCli, `-s=${session}`, ...args], {
-      cwd: evidenceDir,
-      ...options,
-    })
-    if (result.status !== 0 && !options.allowFailure) {
-      throw new ToolError(`playwright-cli「${args[0]}」失败（退出码 ${result.status}）：\n${truncate(result.stdout)}\n${truncate(result.stderr)}`)
-    }
-    return result
-  }
-
-  return {
-    run,
-    step(scenario, args) {
-      const code = `async page => {
-        page.setDefaultTimeout(12000)
-        await (${scenario.toString()})(page, ${JSON.stringify(args)})
-        return true
-      }`
-      const result = run(['run-code', code], { allowFailure: true })
-      const failure = result.stdout.split('### Error')[1]?.split('### ')[0]
-      if (result.status !== 0 || failure || !/### Result\s+true/.test(result.stdout)) {
-        const detail = (failure || result.stderr || '场景未返回成功标记').replaceAll(args.fixture ?? 'unused', '[fixture]')
-        throw new ToolError(`${scenario.name} 失败：${truncate(detail)}`)
+async function waitForWebsiteReady(websitePort, proc) {
+  const readyUrl = `http://127.0.0.1:${websitePort}/ready`
+  return waitForCondition(
+    '本机测试站点就绪',
+    async () => {
+      if (proc.exited()) {
+        throw new Error(`测试站点提前退出：\n${proc.stderr() || proc.stdout()}`)
+      }
+      try {
+        const res = await fetch(readyUrl, { cache: 'no-store', signal: AbortSignal.timeout(3_000) })
+        return res.ok ? true : null
+      } catch {
+        return null
       }
     },
-    evaluate(expression, label) {
-      return readEvalResult(run(['eval', expression]), label)
-    },
-    waitReady(description) {
-      return waitFor(description, () => {
-        const state = this.evaluate(READY_STATE_EXPRESSION, '主界面状态')
-        if (!state.groupVisible || !state.searchVisible || !state.settingsVisible) return false
-        if (state.blockingAlert) throw new ToolError(`主界面出现错误提示：${state.blockingAlert}`)
-        if (state.starting) return false
-        return state
-      }, UI_READY_TIMEOUT_MS)
-    },
-    screenshot(filename) {
-      run(['screenshot', '--filename', filename])
-      const target = path.join(evidenceDir, filename)
-      if (!fs.existsSync(target)) throw new ToolError(`截图未生成：${target}`)
-      const size = fs.statSync(target).size
-      if (size <= 1024) throw new ToolError(`截图小于 1KB：${target}（${size} 字节）`)
-      return size
-    },
-    close() {
-      run(['close'], { allowFailure: true })
-    },
-  }
+    { timeoutMs: 20_000, intervalMs: 150 },
+  )
 }
 
-async function verifyEndpoint(webPort, dataDir) {
-  return waitFor('开发桥接端点就绪', async () => {
-    const response = await fetch(`http://127.0.0.1:${webPort}/__folders_dev_endpoint`, { cache: 'no-store' })
-    const cacheControl = response.headers.get('cache-control') || ''
-    const contentType = response.headers.get('content-type') || ''
-    const payload = await response.json().catch(() => null)
-    return {
-      status: response.status,
-      cacheControl,
-      contentType,
-      payload,
-    }
-  }, UI_READY_TIMEOUT_MS).then(endpoint => {
-    if (endpoint.status !== 200) throw new ToolError(`开发桥接端点返回 HTTP ${endpoint.status}`)
-    if (!/\bno-store\b/i.test(endpoint.cacheControl)) {
-      throw new ToolError(`开发桥接端点 Cache-Control 不是 no-store：${endpoint.cacheControl}`)
-    }
-    if (!endpoint.contentType.toLowerCase().includes('application/json')) {
-      throw new ToolError(`开发桥接端点 Content-Type 不是 JSON：${endpoint.contentType}`)
-    }
-    const payload = endpoint.payload || {}
-    if (typeof payload.url !== 'string' || !payload.url.startsWith('ws://127.0.0.1:')) {
-      throw new ToolError(`开发桥接端点 url 不合法：${String(payload.url)}`)
-    }
-    if (typeof payload.token !== 'string' || !payload.token) throw new ToolError('开发桥接端点 token 缺失')
-    if (typeof payload.dataDir !== 'string' || !payload.dataDir) throw new ToolError('开发桥接端点 dataDir 缺失')
-    if (normalizedPath(payload.dataDir) !== normalizedPath(dataDir)) {
-      throw new ToolError(`开发桥接端点 dataDir（${payload.dataDir}）与 EUCLI_INST_DATA_DIR（${dataDir}）不同址`)
-    }
-    return endpoint
-  })
+async function waitPageReady(connection, description) {
+  return waitForCondition(
+    description,
+    async () => {
+      const state = await evaluate(connection, READY_STATE_EXPRESSION)
+      if (!state?.groupVisible || !state?.settingsVisible || !state?.searchVisible) return null
+      if (state.blockingAlert) throw new Error(`主界面出现错误提示：${state.blockingAlert}`)
+      if (state.starting) return null
+      return state
+    },
+    { timeoutMs: 45_000, intervalMs: 200 },
+  )
 }
 
-function collectFailures(collector) {
-  const value = collector && typeof collector === 'object' ? collector : {}
-  const pick = name => Array.isArray(value[name]) ? value[name].map(item => String(item)) : []
+async function collectWindowFailures(connection) {
+  const value = await evaluate(connection, `window.__foldersVerify || {}`)
+  const pick = (name) => (Array.isArray(value?.[name]) ? value[name].map((item) => String(item)) : [])
   return {
     consoleErrors: pick('consoleErrors'),
     pageErrors: pick('pageErrors'),
@@ -492,25 +218,66 @@ function mergeFailures(target, source) {
   target.rejections.push(...source.rejections)
 }
 
-function writeReport(evidenceDir, report) {
-  const target = path.join(evidenceDir, REPORT_FILE)
-  fs.writeFileSync(target, `${JSON.stringify(report, null, 2)}\n`)
-  return target
+async function verifyCoreGroupPersistence(page, { groupName }) {
+  await page.locator('button[aria-label="网址"]').click()
+  await page.waitForFunction(() => {
+    const pressed = document.querySelector('button[aria-label="网址"]')?.getAttribute('aria-pressed') === 'true'
+    const emptyTitle = (document.body.textContent || '').includes('暂无收藏网址')
+    const alert = document.querySelector(
+      '[data-toast][role="alert"], [data-toast] [role="alert"], .MuiAlert-standardError, .MuiAlert-standardWarning, .MuiAlert-filledError, .MuiAlert-filledWarning',
+    )
+    if (alert) throw new Error(`切换分类后出现错误提示：${(alert.textContent || '').trim()}`)
+    return pressed && emptyTitle
+  })
+
+  const editorLabel = await page.waitForFunction(() => {
+    const labels = ['编辑分组', '新分组']
+    const button = Array.from(document.querySelectorAll('button')).find(
+      (el) => labels.includes((el.textContent || '').trim()) && !el.disabled,
+    )
+    return button ? (button.textContent || '').trim() : null
+  })
+  await page.getByRole('button', { name: editorLabel, exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.waitFor()
+  await dialog.getByRole('button', { name: '新建', exact: true }).click()
+  await dialog.getByText('创建分组', { exact: false }).waitFor()
+  await dialog.locator('input.MuiInputBase-input').first().fill(groupName)
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+
+  const combobox = page.locator('[aria-labelledby="folders-group-filter-label"]')
+  await combobox.click()
+  await page.locator('li[role="option"]', { hasText: groupName }).first().click()
+  await combobox.filter({ hasText: groupName }).waitFor()
 }
 
-async function runInner() {
-  const evidenceDir = requireDirectoryEnv('EUCLI_INST_EVIDENCE_DIR')
-  const leaseId = requireEnv('EUCLI_INST_LEASE_ID')
-  const dataDir = path.resolve(requireEnv('EUCLI_INST_DATA_DIR'))
-  const webPort = requireEnv('EUCLI_INST_PORT_WEB')
-  const session = sanitizeSessionName(`ui-light-${leaseId}`)
-  const playwrightCli = resolvePlaywrightCli()
+async function verifyPersistedGroupAfterReload(page, { groupName }) {
+  await page.locator('button[aria-label="网址"]').click()
+  await page.waitForFunction(() => {
+    const pressed = document.querySelector('button[aria-label="网址"]')?.getAttribute('aria-pressed') === 'true'
+    const emptyTitle = (document.body.textContent || '').includes('暂无收藏网址')
+    return pressed && emptyTitle
+  })
+  const combobox = page.locator('[aria-labelledby="folders-group-filter-label"]')
+  await combobox.click()
+  await page.locator('li[role="option"]', { hasText: groupName }).first().click()
+  await combobox.filter({ hasText: groupName }).waitFor()
+}
+
+async function runVerification(options) {
+  const session = createSession('folders-ui-light', { repoRoot: REPO_ROOT })
+  let browser = null
+  let connection = null
+  let diagnostics = null
+  let keepOnFailure = false
+
   const report = {
     ok: false,
-    leaseId,
-    webPort: Number(webPort),
-    dataDir,
-    evidenceDir,
+    sessionId: session.id,
+    webPort: null,
+    dataDir: session.dataDir,
+    evidenceDir: session.evidenceDir,
     endpoint: null,
     viewport: VIEWPORT,
     groupName: GROUP_NAME,
@@ -519,204 +286,252 @@ async function runInner() {
     rejections: [],
     steps: [],
     screenshot: SCREENSHOT_FILE,
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    error: null,
   }
 
-  const driver = createPlaywrightDriver(playwrightCli, session, evidenceDir)
-
   try {
-    log(`内层启动：租约 ${leaseId}，端口 ${webPort}，证据目录 ${evidenceDir}`)
-    const endpoint = await verifyEndpoint(webPort, dataDir)
-    report.endpoint = {
-      url: endpoint.payload.url,
-      dataDir: endpoint.payload.dataDir,
-      cacheControl: endpoint.cacheControl,
+    let backendExe = options.backendExe ? path.resolve(options.backendExe) : ''
+    if (backendExe) {
+      if (!fs.existsSync(backendExe) || !fs.statSync(backendExe).isFile()) {
+        throw new Error(`--backend-exe 指向的文件不存在：${backendExe}`)
+      }
+      log(`复用侧车：${backendExe}`)
+    } else {
+      backendExe = buildBackend(session.tempDir)
     }
-    report.steps.push('endpoint-verified')
-    log(`桥接端点校验通过：${endpoint.payload.url}`)
 
-    driver.run(['open', `http://127.0.0.1:${webPort}/`])
-    driver.run(['resize', String(VIEWPORT.width), String(VIEWPORT.height)])
-    const viewport = driver.evaluate('() => ({ width: window.innerWidth, height: window.innerHeight })', '视口尺寸')
-    if (viewport.width !== VIEWPORT.width || viewport.height !== VIEWPORT.height) {
-      throw new ToolError(`视口不是 ${VIEWPORT.width}x${VIEWPORT.height}：${viewport.width}x${viewport.height}`)
+    const [webPort, websitePort, externalPort] = await reserveLoopbackPorts(3)
+    session.trackPort(webPort)
+    session.trackPort(websitePort)
+    session.trackPort(externalPort)
+    report.webPort = webPort
+
+    const websiteProc = session.spawn('fixture-website', process.execPath, [WEBSITE_SCRIPT, String(websitePort)], {
+      cwd: REPO_ROOT,
+      env: session.isolatedEnv(),
+    })
+
+    const harness = session.spawn(
+      'dev-web-harness',
+      process.execPath,
+      [
+        HARNESS_SCRIPT,
+        '--web-port',
+        String(webPort),
+        '--data-dir',
+        session.dataDir,
+        '--temp-dir',
+        session.tempDir,
+        '--backend-exe',
+        backendExe,
+        '--vite-cache-dir',
+        path.join(session.tempDir, 'vite-cache'),
+      ],
+      {
+        cwd: REPO_ROOT,
+        env: session.isolatedEnv(),
+      },
+    )
+
+    const [endpoint] = await Promise.all([
+      waitForDevEndpoint(webPort, session.dataDir, harness),
+      waitForWebsiteReady(websitePort, websiteProc),
+    ])
+    const wsPort = Number(new URL(endpoint.url).port)
+    if (Number.isInteger(wsPort) && wsPort > 0) session.trackPort(wsPort)
+    report.endpoint = endpoint
+    report.steps.push('endpoint-verified')
+    log(`桥接端点校验通过：${endpoint.url}`)
+
+    const browserPath = resolveBrowserExecutable()
+    if (!browserPath) {
+      throw new Error('未找到可用的 Chromium/Edge 可执行文件；可用 FAST_WINDOW_CDP_BROWSER 指定')
     }
-    driver.evaluate(INSTALL_ERROR_LISTENERS, '异常监听器')
-    await driver.waitReady('主界面就绪')
+    browser = await launchHeadlessBrowser({
+      executablePath: browserPath,
+      profileDir: path.join(session.tempDir, 'browser-profile'),
+    })
+    const targets = await waitForPageTarget(browser.port, { timeoutMs: 20_000 })
+    connection = await attachPageTarget(targets[0])
+    diagnostics = collectDiagnostics(connection)
+
+    await setViewport(connection, VIEWPORT.width, VIEWPORT.height)
+    await addInitScript(connection, INIT_ERROR_CAPTURE_SCRIPT)
+    await navigate(connection, `http://127.0.0.1:${webPort}/`, { timeoutMs: 60_000 })
+
+    const viewport = await evaluate(connection, `({ width: window.innerWidth, height: window.innerHeight })`)
+    if (viewport.width !== VIEWPORT.width || viewport.height !== VIEWPORT.height) {
+      throw new Error(`视口不是 ${VIEWPORT.width}x${VIEWPORT.height}：${viewport.width}x${viewport.height}`)
+    }
+
+    await waitPageReady(connection, '主界面就绪')
     report.steps.push('main-ui-ready')
     log('主界面就绪')
 
-    driver.run(['click', 'button[aria-label="网址"]'])
-    await waitFor('网址分类加载完成', () => {
-      const state = driver.evaluate(`() => ({
-        pressed: document.querySelector('button[aria-label="网址"]')?.getAttribute('aria-pressed') === 'true',
-        emptyTitle: document.body.textContent.includes('暂无收藏网址'),
-        blockingAlert: (() => {
-          const alert = document.querySelector('[data-toast][role="alert"], [data-toast] [role="alert"], .MuiAlert-standardError, .MuiAlert-standardWarning, .MuiAlert-filledError, .MuiAlert-filledWarning')
-          return alert ? (alert.textContent || '').trim() : ''
-        })(),
-      })`, '分类状态')
-      if (state.blockingAlert) throw new ToolError(`切换分类后出现错误提示：${state.blockingAlert}`)
-      return state.pressed && state.emptyTitle
-    })
-    report.steps.push('category-switched')
-    log('已切换到网址分类')
+    const page = createCdpPage(connection, { evidenceDir: session.evidenceDir, defaultTimeoutMs: 15_000 })
+    const driver = {
+      async step(scenario, args) {
+        page.setDefaultTimeout(15_000)
+        await scenario(page, args)
+      },
+    }
 
-    const editor = await waitFor('分组编辑入口可用', () => {
-      const state = driver.evaluate(GROUP_EDITOR_EXPRESSION, '分组编辑入口')
-      return state && !state.disabled ? state : false
-    })
-    driver.run(['click', `button:has-text("${editor.label}")`])
-    await waitFor('分组管理弹窗打开', () => driver.evaluate('() => Boolean(document.querySelector(".MuiDialog-root"))', '分组弹窗'))
-    driver.run(['click', '.MuiDialog-root button:has-text("新建")'])
-    await waitFor('创建分组表单就绪', () => driver.evaluate('() => { const root = document.querySelector(".MuiDialog-root"); return Boolean(root && (root.textContent || "").includes("创建分组")) }', '创建分组表单'))
-    driver.run(['fill', '.MuiDialog-root input.MuiInputBase-input', GROUP_NAME])
-    driver.run(['click', '.MuiDialog-root button:has-text("保存")'])
-    await waitFor('分组保存完成', () => driver.evaluate('() => !Array.from(document.querySelectorAll(".MuiDialog-root")).some(element => element.getClientRects().length > 0)', '分组弹窗关闭'), STEP_TIMEOUT_MS)
-    report.steps.push('group-created')
-    log(`分组已创建：${GROUP_NAME}`)
+    const doReload = async (label) => {
+      mergeFailures(report, await collectWindowFailures(connection))
+      await reload(connection, { ignoreCache: true })
+      await waitPageReady(connection, label)
+    }
 
-    driver.run(['click', '[aria-labelledby="folders-group-filter-label"]'])
-    await waitFor('分组菜单出现新分组', () => driver.evaluate(`() => Boolean(Array.from(document.querySelectorAll('li[role="option"]')).find(element => (element.textContent || '').includes(${JSON.stringify(GROUP_NAME)})))`, '分组选项'))
-    driver.run(['click', `li[role="option"]:has-text("${GROUP_NAME}")`])
-    await waitFor('分组选择器选中新分组', () => driver.evaluate(`() => {
-      const combobox = document.querySelector('[aria-labelledby="folders-group-filter-label"]')
-      return Boolean(combobox && (combobox.textContent || '').includes(${JSON.stringify(GROUP_NAME)}))
-    }`, '分组选中状态'))
-    report.steps.push('group-selected')
-    log('分组选择器已选中新分组')
+    await driver.step(verifyCoreGroupPersistence, { groupName: GROUP_NAME })
+    report.steps.push('category-switched', 'group-created', 'group-selected')
+    log(`分组已创建并选中：${GROUP_NAME}`)
 
-    mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '异常收集器')))
-
-    driver.evaluate(`() => { window.__foldersVerifyReloadMarker = 'before-reload'; return true }`, '重载标记')
-    driver.run(['reload'])
-    await waitFor('页面重载完成', () => {
-      const state = driver.evaluate('() => ({ marker: window.__foldersVerifyReloadMarker ?? null, readyState: document.readyState })', '重载状态')
-      return state.marker === null && state.readyState === 'complete'
-    })
-    driver.evaluate(INSTALL_ERROR_LISTENERS, '重载后异常监听器')
-    await driver.waitReady('重载后主界面就绪')
+    await doReload('重载后主界面就绪')
     report.steps.push('reloaded')
-    log('页面已重载，异常监听器已重新安装')
-
-    driver.run(['click', 'button[aria-label="网址"]'])
-    await waitFor('重载后网址分类加载完成', () => {
-      const state = driver.evaluate(`() => ({
-        pressed: document.querySelector('button[aria-label="网址"]')?.getAttribute('aria-pressed') === 'true',
-        emptyTitle: document.body.textContent.includes('暂无收藏网址'),
-      })`, '重载后分类状态')
-      return state.pressed && state.emptyTitle
-    })
-    driver.run(['click', '[aria-labelledby="folders-group-filter-label"]'])
-    await waitFor('重载后分组菜单包含持久化分组', () => driver.evaluate(`() => Boolean(Array.from(document.querySelectorAll('li[role="option"]')).find(element => (element.textContent || '').includes(${JSON.stringify(GROUP_NAME)})))`, '重载后分组选项'))
-    driver.run(['click', `li[role="option"]:has-text("${GROUP_NAME}")`])
-    await waitFor('重载后分组可再次选中', () => driver.evaluate(`() => {
-      const combobox = document.querySelector('[aria-labelledby="folders-group-filter-label"]')
-      return Boolean(combobox && (combobox.textContent || '').includes(${JSON.stringify(GROUP_NAME)}))
-    }`, '重载后分组选中状态'))
+    await driver.step(verifyPersistedGroupAfterReload, { groupName: GROUP_NAME })
     report.steps.push('persistence-verified')
     log('刷新后分组依然存在并可选中')
 
-    const website = `http://127.0.0.1:${requireEnv('EUCLI_INST_PORT_WEBSITE')}`
-    verifyExternalGroups({
+    const website = `http://127.0.0.1:${websitePort}`
+    await verifyExternalGroups({
       website,
-      driver, repo: REPO_ROOT, steps: report.steps,
-      tempDir: requireDirectoryEnv('EUCLI_INST_TEMP_DIR'),
-      port: requireEnv('EUCLI_INST_PORT_EXTERNAL'),
-      reload() {
-        mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '外部控制异常收集器')))
-        driver.run(['reload'])
-        driver.evaluate(INSTALL_ERROR_LISTENERS, '全部分组重载后异常监听器')
-      },
+      driver,
+      repo: REPO_ROOT,
+      steps: report.steps,
+      tempDir: session.tempDir,
+      port: String(externalPort),
+      cliEnv: session.isolatedEnv(),
+      reload: () => doReload('外部控制与全部分组重载后主界面就绪'),
     })
-    mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '全部分组异常收集器')))
     log('设置、真实 CLI、实时刷新、全部分组及重载恢复通过')
-    driver.step(pasteURLs, { base: website })
+
+    await driver.step(pasteURLs, { base: website })
     report.steps.push('metadata-paste-burst', 'metadata-partial-recovery')
-    driver.step(customAndRefresh, { base: website })
+    await driver.step(customAndRefresh, { base: website })
     report.steps.push('metadata-favicon-first', 'metadata-manual-avatar', 'metadata-selective-refresh')
-    mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '网页信息异常收集器')))
     log('网址连续粘贴、部分失败补全、标签图标优先、手选头像和单项重取通过')
-    driver.step(verifyToastGeometry, { base: website })
+
+    await driver.step(verifyToastGeometry, { base: website })
     report.steps.push('toast-position-stable', 'toast-progress-in-place', 'toast-auto-dismiss')
-    mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '悬浮反馈异常收集器')))
     log('悬浮提示原位更新、进度总数、自动消失、焦点和网格坐标不变通过')
-    driver.step(verifyKeyboardNavigation)
-    mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '键盘导航异常收集器')))
-    driver.run(['reload'])
-    driver.evaluate(INSTALL_ERROR_LISTENERS, '键盘导航重载后异常监听器')
-    await driver.waitReady('键盘导航重载后主界面就绪')
-    driver.step(verifyKeyboardOriginPersisted)
+
+    await driver.step(verifyKeyboardNavigation)
+    await doReload('键盘导航重载后主界面就绪')
+    await driver.step(verifyKeyboardOriginPersisted)
     report.steps.push('keyboard-nav-desktop', 'keyboard-nav-container', 'keyboard-nav-origin-persisted')
-    mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '键盘导航持久化异常收集器')))
     log('桌面/收纳夹方向键选中、空格打开与四角起点持久化通过')
-    driver.step(verifyGroupDialogScroll)
+
+    await driver.step(verifyGroupDialogScroll)
     report.steps.push('group-dialog-scroll-verified')
-    mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '分组弹窗滚动异常收集器')))
     log('多分组编辑弹窗行高与滚动验收通过')
+
     await verifyCategoryMemoryAndAllEdit({
       driver,
       steps: report.steps,
-      async reload() {
-        mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '分类记忆与全部编辑异常收集器')))
-        driver.run(['reload'])
-        driver.evaluate(INSTALL_ERROR_LISTENERS, '分类记忆重载后异常监听器')
-        await driver.waitReady('分类记忆重载后主界面就绪')
-      },
+      reload: () => doReload('分类记忆重载后主界面就绪'),
     })
-    mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '分类记忆与全部编辑最终异常收集器')))
     log('四分类切换记忆与「全部」桌面/收纳夹内图标编辑验收通过')
+
     await verifyIconPreloadOnGroupSwitch({
       driver,
       steps: report.steps,
       website,
-      async reload() {
-        mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '图标预加载重载前异常收集器')))
-        driver.run(['reload'])
-        driver.evaluate(INSTALL_ERROR_LISTENERS, '图标预加载重载后异常监听器')
-        await driver.waitReady('图标预加载重载后主界面就绪')
-      },
+      reload: () => doReload('图标预加载重载后主界面就绪'),
     })
-    mergeFailures(report, collectFailures(driver.evaluate('() => window.__foldersVerify', '图标预加载最终异常收集器')))
     log('批量二进制图标预加载与跨分组零请求秒切验收通过')
-    report.screenshotBytes = driver.screenshot(SCREENSHOT_FILE)
 
-    if (report.consoleErrors.length || report.pageErrors.length || report.rejections.length) {
-      throw new ToolError([
-        `控制台错误 ${report.consoleErrors.length} 条`,
-        `页面未捕获异常 ${report.pageErrors.length} 条`,
-        `未处理 Promise 拒绝 ${report.rejections.length} 条`,
-        ...report.consoleErrors,
-        ...report.pageErrors,
-        ...report.rejections,
-      ].join('\n'))
+    mergeFailures(report, await collectWindowFailures(connection))
+    report.consoleErrors.push(...diagnostics.consoleErrors)
+    report.pageErrors.push(...diagnostics.pageErrors.map((e) => e.text || String(e)))
+
+    const screenshotBytes = await captureScreenshot(connection, path.join(session.evidenceDir, SCREENSHOT_FILE))
+    report.screenshotBytes = screenshotBytes
+    if (screenshotBytes <= 1024) {
+      throw new Error(`终态截图小于 1KB（${screenshotBytes} 字节）`)
     }
 
+    if (report.consoleErrors.length || report.pageErrors.length || report.rejections.length) {
+      throw new Error(
+        [
+          `控制台错误 ${report.consoleErrors.length} 条`,
+          `页面未捕获异常 ${report.pageErrors.length} 条`,
+          `未处理 Promise 拒绝 ${report.rejections.length} 条`,
+          ...report.consoleErrors,
+          ...report.pageErrors,
+          ...report.rejections,
+        ].join('\n'),
+      )
+    }
+
+    diagnostics.dispose()
+    diagnostics = null
+    connection.close()
+    connection = null
+    await browser.close()
+    browser = null
+
+    await session.stopAll()
+    await session.assertTrackedPortsClosed()
+    session.assertSentinelClean('verify-ui-light')
+    session.assertWorkspaceClean('verify-ui-light')
+
     report.ok = true
-    log('PASS：内层快检交互与持久化回环全部通过')
+    report.finishedAt = new Date().toISOString()
+    session.writeEvidenceJson(REPORT_FILE, report)
+    log(`PASS：轻量快检档界面验收通过（session=${session.id}，screenshot=${screenshotBytes}B）`)
+    return 0
   } catch (error) {
+    keepOnFailure = true
     report.error = errorText(error)
-    throw error
+    if (connection) {
+      try {
+        report.failureDom = await evaluate(
+          connection,
+          `(() => ({
+            activeCategory: document.querySelector('[aria-label="收藏类别"] button[aria-pressed="true"]')?.getAttribute('aria-label') || null,
+            groupText: document.querySelector('[role="combobox"][aria-labelledby="folders-group-filter-label"]')?.textContent?.trim() || null,
+            tiles: Array.from(document.querySelectorAll('[aria-label^="打开："]')).map((el) => el.getAttribute('aria-label')),
+            dialogs: Array.from(document.querySelectorAll('[role="dialog"]')).map((el) => (el.querySelector('h2, h3')?.textContent || el.textContent || '').trim().slice(0, 80)),
+            toasts: Array.from(document.querySelectorAll('[data-toast]')).map((el) => (el.textContent || '').trim()),
+          }))()`,
+        )
+      } catch {
+        // 诊断采集失败不影响原始错误上报。
+      }
+    }
+    report.finishedAt = new Date().toISOString()
+    const reportPath = session.writeEvidenceJson(REPORT_FILE, report)
+    process.stderr.write(`[verify-ui-light] 验收失败：${report.error}\n`)
+    process.stderr.write(`[verify-ui-light] 已通过步骤：${JSON.stringify(report.steps)}\n`)
+    if (report.failureDom) {
+      process.stderr.write(`[verify-ui-light] 现场 DOM 诊断：${JSON.stringify(report.failureDom)}\n`)
+    }
+    process.stderr.write(`[verify-ui-light] 留证报告：${reportPath}\n`)
+    return 1
   } finally {
-    driver.close()
-    const reportPath = writeReport(evidenceDir, report)
-    log(`内层报告：${reportPath}`)
+    diagnostics?.dispose()
+    connection?.close()
+    if (browser) await browser.close()
+    await session.close({ keepDir: keepOnFailure, verifyPorts: false })
   }
 }
 
-// ---------------------------------------------------------------------------
-// 入口
-// ---------------------------------------------------------------------------
-
-async function main() {
-  const options = parseArgs(process.argv.slice(2))
-  if (options.inner) {
-    await runInner()
-    return
+async function main(argv) {
+  const options = parseArgs(argv)
+  if (options.help) {
+    process.stdout.write(HELP_TEXT)
+    return 0
   }
-  await runOuter(options)
+  return await runVerification(options)
 }
 
-main().catch(error => {
-  process.stderr.write(`[verify-ui-light] 错误：${errorText(error)}\n`)
-  process.exitCode = 1
-})
+main(process.argv.slice(2))
+  .then((code) => {
+    process.exitCode = code
+  })
+  .catch((error) => {
+    process.stderr.write(`[verify-ui-light] ${errorText(error)}\n`)
+    process.exitCode = 2
+  })

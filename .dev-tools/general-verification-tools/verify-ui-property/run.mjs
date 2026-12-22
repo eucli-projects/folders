@@ -1,31 +1,43 @@
 #!/usr/bin/env node
-// verify-ui-property：folders 界面级随机属性探索原子。
+// verify-ui-property：folders 界面级随机属性探索原子（零外部依赖原生 CDP + 仓内自隔离会话）。
 //
-// 外层模式（默认）：在 os.tmpdir() 现场编译最新 folders-backend.exe（或复用
-// --backend-exe），再通过 eucli-inst 托管 launch/eucli-inst.toml，把真实后台与
-// Vite 开发服务器拉进租约隔离目录；随后核验零污染标记、租约回收、终态截图与
-// 内层报告。
-//
-// 内层模式（--inner）：由 eucli-inst 在被测命令中执行，以纯确定性 Mulberry32
-// 伪随机序列驱动无头 playwright-cli 对真实页面连续执行多步加权动作，每一步都
-// 校验硬不变量。任何一步失守都会立即截取故障截图、写出含完整轨迹的失败报告
-// 并打印可直接复现的命令；全部通过时留存终态截图与 ok:true 报告。
-//
-// 所有等待都是带上限超时的条件轮询，绝不盲目 sleep；finally 必关闭无头浏览器。
-
-import { spawn, spawnSync } from 'node:child_process'
+// 以纯确定性 Mulberry32 伪随机序列驱动无头 Chromium/Edge 对真实页面连续执行多步加权动作
+// （切分类、搜索、清空搜索、开关分组/设置弹窗、导航按键、调整视口、整页重载），每一步校验硬不变量；
+// 任意一步失守立即截取故障截图、写出含完整轨迹的失败报告并打印可直接复现的命令；
+// 全部通过时核验端口关闭、哨兵主目录全空与源码工作区零污染。
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+import {
+  addInitScript,
+  attachPageTarget,
+  captureScreenshot,
+  clickSelector,
+  collectDiagnostics,
+  createSession,
+  evaluate,
+  fillSelector,
+  launchHeadlessBrowser,
+  navigate,
+  pressKey,
+  reload,
+  reserveLoopbackPort,
+  resolveBrowserExecutable,
+  setViewport,
+  waitForCondition,
+  waitForPageTarget,
+} from '../../common/localinst/index.mjs'
 
-const SCRIPT_PATH = fileURLToPath(import.meta.url)
-const SCRIPT_DIR = path.dirname(SCRIPT_PATH)
-// 从 .dev-tools/general-verification-tools/verify-ui-property/ 上溯 3 级即仓库根。
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..', '..')
-const MANIFEST_REL = 'launch/eucli-inst.toml'
+const HARNESS_SCRIPT = path.join(REPO_ROOT, 'scripts', 'dev-web-harness.mjs')
 const REPRODUCE_REL = '.dev-tools/general-verification-tools/verify-ui-property/run.mjs'
+const IS_WINDOWS = process.platform === 'win32'
+
+const DEV_ENDPOINT_ROUTE = '/__folders_dev_endpoint'
+const SIDECAR_EXE_NAME = IS_WINDOWS ? 'folders-backend.exe' : 'folders-backend'
 const REPORT_FILE = 'verify-ui-property.report.json'
 const FINAL_SCREENSHOT_FILE = 'ui-property-final.png'
 const FAILURE_SCREENSHOT_FILE = 'ui-property-failure.png'
@@ -42,7 +54,6 @@ const VIEWPORT_PRESETS = [
 ]
 const SEARCH_TEXTS = ['收藏', '示例条目', '项目', 'zzz-不存在', 'note', '工作 归档']
 const NAVIGATION_KEYS = ['Escape', 'Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']
-// 加权动作空间：reload_page 权重最低，避免随机序列被整页重载主导。
 const ACTIONS = [
   { name: 'switch_category_tab', weight: 6 },
   { name: 'fill_search', weight: 4 },
@@ -52,21 +63,19 @@ const ACTIONS = [
   { name: 'resize_viewport', weight: 2 },
   { name: 'reload_page', weight: 1 },
 ]
-const IS_WINDOWS = process.platform === 'win32'
-const COMMAND_TIMEOUT_MS = 120_000
-const UI_READY_TIMEOUT_MS = 30_000
-const STEP_TIMEOUT_MS = 20_000
+const SEARCH_INPUT_SELECTOR = 'input[placeholder="按名称或路径搜索"]'
 
-class ToolError extends Error {
-  constructor(message) {
-    super(message)
-    this.name = 'ToolError'
-  }
-}
+const HELP_TEXT = `界面级随机属性探索（verify-ui-property）
 
-// ---------------------------------------------------------------------------
-// 通用工具
-// ---------------------------------------------------------------------------
+用法：
+  node .dev-tools/general-verification-tools/verify-ui-property/run.mjs [选项]
+
+选项：
+  --seed <safeInt>      非负安全整数伪随机种子，默认 ${DEFAULT_SEED}
+  --steps <1..${MAX_STEPS}>  随机交互步数，默认 ${DEFAULT_STEPS}
+  --backend-exe <path>  复用指定 ${SIDECAR_EXE_NAME}；缺省在隔离临时目录现场编译
+  -h, --help            显示本帮助
+`
 
 function log(message) {
   process.stdout.write(`[verify-ui-property] ${message}\n`)
@@ -76,53 +85,14 @@ function errorText(error) {
   return String(error?.message || error || '未知错误')
 }
 
-function truncate(text, limit = 4000) {
-  const value = String(text || '')
-  return value.length > limit ? `${value.slice(0, limit)}\n...（已截断，共 ${value.length} 字符）` : value
-}
-
-function delay(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms))
-}
-
-async function waitFor(description, probe, timeoutMs = STEP_TIMEOUT_MS) {
-  const deadline = Date.now() + timeoutMs
-  let lastDetail = '条件暂不满足'
-  while (Date.now() < deadline) {
-    try {
-      const value = await probe()
-      if (value) return value
-    } catch (error) {
-      lastDetail = errorText(error)
-    }
-    await delay(250)
-  }
-  throw new ToolError(`等待「${description}」超时（${timeoutMs}ms）：${lastDetail}`)
-}
-
-function runSync(command, args, options = {}) {
-  const result = spawnSync(command, args, {
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: COMMAND_TIMEOUT_MS,
-    ...options,
-  })
-  if (result.error) throw new ToolError(`无法执行 ${command}：${errorText(result.error)}`)
-  return result
-}
-
 function reproduceCommand(seed, steps) {
   return `node ${REPRODUCE_REL} --seed ${seed} --steps ${steps}`
 }
 
-// ---------------------------------------------------------------------------
-// 确定性伪随机序列：Mulberry32，只由 seed 决定，不读取时钟或 Math.random。
-// ---------------------------------------------------------------------------
-
 function mulberry32(seed) {
   let state = seed >>> 0
   return function next() {
-    state = (state + 0x6D2B79F5) >>> 0
+    state = (state + 0x6d2b79f5) >>> 0
     let value = state
     value = Math.imul(value ^ (value >>> 15), value | 1)
     value ^= value + Math.imul(value ^ (value >>> 7), value | 61)
@@ -155,27 +125,23 @@ function createRandom(seed) {
 function parseSafeInt(raw, flag) {
   const value = Number(raw)
   if (!Number.isSafeInteger(value) || value < 0) {
-    throw new ToolError(`${flag} 需要安全非负整数，收到：${JSON.stringify(raw)}`)
+    throw new Error(`${flag} 需要安全非负整数，收到：${JSON.stringify(raw)}`)
   }
   return value
 }
 
 function parseArgs(argv) {
-  const options = { backendExe: '', inner: false, seed: DEFAULT_SEED, steps: DEFAULT_STEPS }
+  const options = { backendExe: '', seed: DEFAULT_SEED, steps: DEFAULT_STEPS, help: false }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
-    if (arg === '--inner') {
-      options.inner = true
-      continue
-    }
     if (arg === '--seed' || arg === '--steps' || arg === '--backend-exe') {
       const value = argv[index + 1]
-      if (!value || value.startsWith('--')) throw new ToolError(`参数 ${arg} 缺少取值`)
+      if (!value || value.startsWith('-')) throw new Error(`参数 ${arg} 缺少取值`)
       if (arg === '--seed') options.seed = parseSafeInt(value, '--seed')
       else if (arg === '--steps') {
         const steps = parseSafeInt(value, '--steps')
         if (steps < MIN_STEPS || steps > MAX_STEPS) {
-          throw new ToolError(`--steps 必须在 ${MIN_STEPS}..${MAX_STEPS} 范围内，收到：${value}`)
+          throw new Error(`--steps 必须在 ${MIN_STEPS}..${MAX_STEPS} 范围内，收到：${value}`)
         }
         options.steps = steps
       } else options.backendExe = value
@@ -183,282 +149,47 @@ function parseArgs(argv) {
       continue
     }
     if (arg === '-h' || arg === '--help') {
-      process.stdout.write([
-        '用法：node .dev-tools/general-verification-tools/verify-ui-property/run.mjs [--seed <safeInt>] [--steps <1..500>] [--backend-exe <path>]',
-        `说明：默认种子 ${DEFAULT_SEED}、默认 ${DEFAULT_STEPS} 步；默认在系统临时目录现场编译最新 folders-backend.exe，`,
-        '并由 eucli-inst 托管完整随机属性探索链路。任意一步失守都会输出最小复现种子与完整动作轨迹。',
-        '',
-      ].join('\n'))
-      process.exit(0)
+      options.help = true
+      continue
     }
-    throw new ToolError(`未知参数：${arg}`)
+    throw new Error(`未知参数：${arg}；使用 --help 查看用法`)
   }
   return options
 }
 
-// ---------------------------------------------------------------------------
-// 外层模式：编译后台、托管运行与硬核验
-// ---------------------------------------------------------------------------
-
-function buildBackendToTemp() {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'folders-ui-property-backend-'))
-  const backendExe = path.join(tempDir, IS_WINDOWS ? 'folders-backend.exe' : 'folders-backend')
-  log(`未传入 --backend-exe，现场编译最新后台：go -C backend-go build -o ${backendExe}`)
+function buildBackend(tempDir) {
+  const backendExe = path.join(tempDir, SIDECAR_EXE_NAME)
+  log('编译最新 Go 侧车到临时目录')
   const result = spawnSync('go', ['-C', 'backend-go', 'build', '-o', backendExe, '.'], {
     cwd: REPO_ROOT,
     stdio: 'inherit',
     windowsHide: true,
   })
-  if (result.error) throw new ToolError(`无法执行 go build：${errorText(result.error)}`)
-  if (result.status !== 0) throw new ToolError(`go -C backend-go build 失败（退出码 ${result.status}）`)
-  if (!fs.existsSync(backendExe)) throw new ToolError(`后台编译产物不存在：${backendExe}`)
-  return { tempDir, backendExe }
+  if (result.error) throw new Error(`无法启动 go build：${result.error.message}`)
+  if (result.status !== 0) throw new Error(`go build 失败（退出码 ${result.status}）`)
+  if (!fs.existsSync(backendExe)) throw new Error(`go build 未产出侧车：${backendExe}`)
+  return backendExe
 }
 
-function parseEvidenceDir(output) {
-  const match = output.match(/^\s*evidence:\s*(.+?)\s*$/m)
-  if (!match) throw new ToolError(`无法从 eucli-inst 输出解析 evidence 目录：\n${truncate(output)}`)
-  return path.resolve(match[1])
-}
+const INIT_ERROR_CAPTURE_SCRIPT = `
+window.__foldersUiProperty = { consoleErrors: [], pageErrors: [], rejections: [] }
+window.addEventListener('error', (event) => {
+  const message = event && event.message ? event.message : '页面错误'
+  window.__foldersUiProperty.pageErrors.push(String(message))
+})
+window.addEventListener('unhandledrejection', (event) => {
+  const reason = event && event.reason
+  window.__foldersUiProperty.rejections.push(String((reason && reason.message) || reason || '未处理的 Promise 拒绝'))
+})
+`
 
-function parseLeaseId(output) {
-  const match = output.match(/run finished: lease\s+(\S+)/)
-  if (!match) throw new ToolError(`无法从 eucli-inst 输出解析租约编号：\n${truncate(output)}`)
-  return match[1]
-}
-
-function runManagedInstance(backendExe, options) {
-  const args = [
-    'run',
-    '--repo', REPO_ROOT,
-    '--manifest', MANIFEST_REL,
-    '--var', `backend_exe=${backendExe}`,
-    '--',
-    process.execPath,
-    SCRIPT_PATH,
-    '--inner',
-    '--seed', String(options.seed),
-    '--steps', String(options.steps),
-  ]
-  log(`托管运行：eucli-inst ${args.join(' ')}`)
-  const child = spawn('eucli-inst', args, {
-    cwd: REPO_ROOT,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
-  })
-  let output = ''
-  child.stdout.on('data', chunk => {
-    output += String(chunk)
-    process.stdout.write(chunk)
-  })
-  child.stderr.on('data', chunk => {
-    output += String(chunk)
-    process.stderr.write(chunk)
-  })
-  return new Promise((resolve, reject) => {
-    child.once('error', error => reject(new ToolError(`无法执行 eucli-inst：${errorText(error)}`)))
-    child.once('exit', status => resolve({ status, output }))
-  })
-}
-
-function assertLeaseReclaimed(leaseId) {
-  const result = runSync('eucli-inst', ['ls', '--json'], { cwd: REPO_ROOT })
-  if (result.status !== 0) {
-    throw new ToolError(`eucli-inst ls --json 失败（退出码 ${result.status}）：\n${truncate(result.stderr)}`)
-  }
-  let payload = null
-  try {
-    payload = JSON.parse(result.stdout)
-  } catch (error) {
-    throw new ToolError(`eucli-inst ls --json 输出不是合法 JSON：${errorText(error)}\n${truncate(result.stdout)}`)
-  }
-  if (JSON.stringify(payload).includes(leaseId)) {
-    throw new ToolError(`租约 ${leaseId} 仍出现在 eucli-inst ls 中，未彻底回收`)
-  }
-  log(`租约回收确认：${leaseId} 已不在 eucli-inst ls 中`)
-}
-
-function assertEvidence(evidenceDir, options) {
-  const screenshotPath = path.join(evidenceDir, FINAL_SCREENSHOT_FILE)
-  const reportPath = path.join(evidenceDir, REPORT_FILE)
-  if (!fs.existsSync(screenshotPath)) throw new ToolError(`缺少终态截图：${screenshotPath}`)
-  const screenshotSize = fs.statSync(screenshotPath).size
-  if (screenshotSize <= 1024) throw new ToolError(`终态截图小于 1KB：${screenshotPath}（${screenshotSize} 字节）`)
-  if (!fs.existsSync(reportPath)) throw new ToolError(`缺少内层报告：${reportPath}`)
-
-  let report = null
-  try {
-    report = JSON.parse(fs.readFileSync(reportPath, 'utf8'))
-  } catch (error) {
-    throw new ToolError(`内层报告不是合法 JSON：${errorText(error)}`)
-  }
-  if (report.ok !== true) throw new ToolError(`内层报告未通过：${truncate(JSON.stringify(report, null, 2))}`)
-  if (report.seed !== options.seed) {
-    throw new ToolError(`内层报告 seed（${report.seed}）与请求种子（${options.seed}）不一致`)
-  }
-  if (report.steps !== options.steps) {
-    throw new ToolError(`内层报告 steps（${report.steps}）与请求步数（${options.steps}）不一致`)
-  }
-  if (!Array.isArray(report.trace) || report.trace.length !== options.steps) {
-    throw new ToolError(`内层报告 trace 不完整：期望 ${options.steps} 条，实际 ${Array.isArray(report.trace) ? report.trace.length : '非数组'}`)
-  }
-  const traceComplete = report.trace.every((entry, index) => entry && entry.step === index + 1 && entry.ok === true)
-  if (!traceComplete) throw new ToolError('内层报告 trace 存在缺失步骤或未通过步骤')
-  log(`留证核验通过：截图 ${screenshotSize} 字节；报告 ok=true，trace ${report.trace.length} 条`)
-  return report
-}
-
-async function runOuter(options) {
-  let ownedTempDir = ''
-  let backendExe = options.backendExe ? path.resolve(options.backendExe) : ''
-  try {
-    if (!backendExe) {
-      const built = buildBackendToTemp()
-      ownedTempDir = built.tempDir
-      backendExe = built.backendExe
-    } else {
-      if (!fs.existsSync(backendExe)) throw new ToolError(`--backend-exe 指定的文件不存在：${backendExe}`)
-      log(`复用调用方提供的后台：${backendExe}`)
-    }
-
-    const { status, output } = await runManagedInstance(backendExe, options)
-    if (status !== 0) throw new ToolError(`eucli-inst 托管运行失败（退出码 ${status}）\n复现命令：${reproduceCommand(options.seed, options.steps)}`)
-    if (!output.includes('protect: clean')) throw new ToolError('eucli-inst 输出缺少 protect: clean')
-
-    const leaseId = parseLeaseId(output)
-    const evidenceDir = parseEvidenceDir(output)
-    log(`租约：${leaseId}`)
-    log(`证据目录：${evidenceDir}`)
-
-    assertLeaseReclaimed(leaseId)
-    const report = assertEvidence(evidenceDir, options)
-    log(`PASS：界面级随机属性探索通过（seed=${report.seed}，steps=${report.steps}，webPort=${report.webPort}）`)
-  } finally {
-    if (ownedTempDir) {
-      try {
-        fs.rmSync(ownedTempDir, { recursive: true, force: true })
-        log(`已清理临时后台目录：${ownedTempDir}`)
-      } catch (error) {
-        log(`警告：清理临时后台目录失败：${errorText(error)}`)
-      }
-    }
-  }
-}
-
-// ---------------------------------------------------------------------------
-// 内层模式：无头 playwright-cli 驱动真实页面
-// ---------------------------------------------------------------------------
-
-function requireEnv(name) {
-  const value = String(process.env[name] || '').trim()
-  if (!value) throw new ToolError(`内层模式缺少环境变量 ${name}`)
-  return value
-}
-
-function requireDirectoryEnv(name) {
-  const value = path.resolve(requireEnv(name))
-  if (!fs.existsSync(value) || !fs.statSync(value).isDirectory()) {
-    throw new ToolError(`${name} 指向的目录不存在：${value}`)
-  }
-  return value
-}
-
-function findOnPath(names) {
-  const directories = String(process.env.PATH || '').split(path.delimiter)
-  for (const directory of directories) {
-    if (!directory) continue
-    for (const name of names) {
-      const candidate = path.join(directory, name)
-      if (fs.existsSync(candidate)) return candidate
-    }
-  }
-  return ''
-}
-
-function jsEntryFromShim(shimPath) {
-  let text = ''
-  try {
-    text = fs.readFileSync(shimPath, 'utf8')
-  } catch {
-    return ''
-  }
-  const matches = [...text.matchAll(/"([^"\r\n]*\.js)"/g)].map(match => match[1])
-  for (const candidate of matches.reverse()) {
-    const expanded = candidate.replace(/%~dp0%?|%dp0%/gi, `${path.dirname(shimPath)}${path.sep}`)
-    const resolved = path.isAbsolute(expanded) ? expanded : path.resolve(path.dirname(shimPath), expanded)
-    if (resolved.endsWith('.js') && fs.existsSync(resolved)) return resolved
-  }
-  return ''
-}
-
-function resolvePlaywrightCli() {
-  const override = String(process.env.PLAYWRIGHT_CLI_JS || '').trim()
-  if (override) {
-    const resolved = path.resolve(override)
-    if (!fs.existsSync(resolved)) throw new ToolError(`PLAYWRIGHT_CLI_JS 指向的入口不存在：${resolved}`)
-    return resolved
-  }
-  const shim = findOnPath(['playwright-cli.cmd', 'playwright-cli.bat', 'playwright-cli'])
-  if (shim) {
-    const entry = jsEntryFromShim(shim)
-    if (entry) return entry
-  }
-  const directories = String(process.env.PATH || '').split(path.delimiter)
-  for (const directory of directories) {
-    if (!directory) continue
-    const candidate = path.join(directory, 'node_modules', '@playwright', 'cli', 'playwright-cli.js')
-    if (fs.existsSync(candidate)) return candidate
-  }
-  throw new ToolError('找不到 playwright-cli：请确认它已加入 PATH，或通过 PLAYWRIGHT_CLI_JS 指定入口')
-}
-
-function sanitizeSessionName(value) {
-  return String(value).replace(/[^A-Za-z0-9_-]/g, '-')
-}
-
-function readEvalResult(result, label) {
-  const text = String(result.stdout || '')
-  const marker = '### Result'
-  const markerIndex = text.lastIndexOf(marker)
-  if (markerIndex < 0) {
-    throw new ToolError(`playwright-cli 未返回「${label}」结果：\n${truncate(text)}\n${truncate(result.stderr)}`)
-  }
-  let content = text.slice(markerIndex + marker.length)
-  const nextSection = content.search(/\n### /)
-  if (nextSection >= 0) content = content.slice(0, nextSection)
-  content = content.trim()
-  try {
-    return JSON.parse(content)
-  } catch (error) {
-    throw new ToolError(`「${label}」结果不是合法 JSON：${errorText(error)}\n${truncate(content)}`)
-  }
-}
-
-const INSTALL_ERROR_LISTENERS = `() => {
-  window.__foldersUiProperty = { consoleErrors: [], pageErrors: [], rejections: [] }
-  window.addEventListener('error', event => {
-    const message = event && event.message ? event.message : '页面错误'
-    window.__foldersUiProperty.pageErrors.push(String(message))
-  })
-  window.addEventListener('unhandledrejection', event => {
-    const reason = event && event.reason
-    window.__foldersUiProperty.rejections.push(String((reason && reason.message) || reason || '未处理的 Promise 拒绝'))
-  })
-  const originalError = console.error
-  console.error = (...args) => {
-    window.__foldersUiProperty.consoleErrors.push(args.map(item => String(item)).join(' '))
-    originalError.apply(console, args)
-  }
-  return true
-}`
-
-const HEALTH_STATE_EXPRESSION = `() => {
-  const visible = element => Boolean(element && element.getClientRects().length > 0)
+const HEALTH_STATE_EXPRESSION = `(() => {
+  const visible = (element) => Boolean(element && element.getClientRects().length > 0)
   const group = document.querySelector('[aria-label="收藏类别"]')
   const search = document.querySelector('input[placeholder="按名称或路径搜索"]')
   const pressed = group ? Array.from(group.querySelectorAll('button[aria-pressed="true"]')) : []
   const blockingAlert = document.querySelector('[data-toast][role="alert"], [data-toast] [role="alert"], .MuiAlert-standardError, .MuiAlert-standardWarning, .MuiAlert-filledError, .MuiAlert-filledWarning')
-  const chips = Array.from(document.querySelectorAll('.MuiChip-root')).map(element => (element.textContent || '').trim())
+  const chips = Array.from(document.querySelectorAll('.MuiChip-root')).map((element) => (element.textContent || '').trim())
   return {
     groupMounted: Boolean(group),
     groupVisible: visible(group),
@@ -471,205 +202,197 @@ const HEALTH_STATE_EXPRESSION = `() => {
     readyState: document.readyState,
     href: location.href,
   }
-}`
+})()`
 
-const ERROR_STATE_EXPRESSION = `() => {
+const ERROR_STATE_EXPRESSION = `(() => {
   const state = window.__foldersUiProperty || {}
-  const pick = name => Array.isArray(state[name]) ? state[name].map(item => String(item)) : []
+  const pick = (name) => Array.isArray(state[name]) ? state[name].map((item) => String(item)) : []
   return { consoleErrors: pick('consoleErrors'), pageErrors: pick('pageErrors'), rejections: pick('rejections') }
-}`
+})()`
 
-const SEARCH_INPUT_SELECTOR = 'input[placeholder="按名称或路径搜索"]'
-
-function createPlaywrightDriver(playwrightCli, session, evidenceDir) {
-  function run(args, options = {}) {
-    const result = runSync(process.execPath, [playwrightCli, `-s=${session}`, ...args], {
-      cwd: evidenceDir,
-      ...options,
-    })
-    if (result.status !== 0 && !options.allowFailure) {
-      throw new ToolError(`playwright-cli「${args[0]}」失败（退出码 ${result.status}）：\n${truncate(result.stdout)}\n${truncate(result.stderr)}`)
-    }
-    return result
-  }
-
-  return {
-    run,
-    evaluate(expression, label) {
-      return readEvalResult(run(['eval', expression]), label)
+async function waitReady(connection, description) {
+  return waitForCondition(
+    description,
+    async () => {
+      const state = await evaluate(connection, HEALTH_STATE_EXPRESSION)
+      if (state?.blockingAlert) throw new Error(`界面出现错误提示：${state.blockingAlert}`)
+      if (!state?.groupVisible || !state?.searchVisible || state?.starting) return null
+      if (state.activeCount !== 1) return null
+      return state
     },
-    waitReady(description) {
-      return waitFor(description, () => {
-        const state = this.evaluate(HEALTH_STATE_EXPRESSION, '界面健康状态')
-        if (state.blockingAlert) throw new ToolError(`界面出现错误提示：${state.blockingAlert}`)
-        if (!state.groupVisible || !state.searchVisible || state.starting) return false
-        if (state.activeCount !== 1) return false
-        return state
-      }, UI_READY_TIMEOUT_MS)
-    },
-    hasVisibleDialog() {
-      return this.evaluate('() => Array.from(document.querySelectorAll(".MuiDialog-root")).some(element => element.getClientRects().length > 0)', '弹窗可见性')
-    },
-    screenshot(filename) {
-      run(['screenshot', '--filename', filename])
-      const target = path.join(evidenceDir, filename)
-      if (!fs.existsSync(target)) throw new ToolError(`截图未生成：${target}`)
-      const size = fs.statSync(target).size
-      if (size <= 1024) throw new ToolError(`截图小于 1KB：${target}（${size} 字节）`)
-      return size
-    },
-    close() {
-      run(['close'], { allowFailure: true })
-    },
-  }
+    { timeoutMs: 45_000, intervalMs: 200 },
+  )
 }
 
-function readFailures(driver) {
-  const value = driver.evaluate(ERROR_STATE_EXPRESSION, '页面异常计数')
-  const pick = name => Array.isArray(value[name]) ? value[name].map(item => String(item)) : []
+async function hasVisibleDialog(connection) {
+  return Boolean(
+    await evaluate(
+      connection,
+      `Array.from(document.querySelectorAll('.MuiDialog-root')).some((el) => el.getClientRects().length > 0)`,
+    ),
+  )
+}
+
+async function collectFailures(connection, diagnostics) {
+  const value = await evaluate(connection, ERROR_STATE_EXPRESSION)
   return {
-    consoleErrors: pick('consoleErrors'),
-    pageErrors: pick('pageErrors'),
-    rejections: pick('rejections'),
+    consoleErrors: [...(value?.consoleErrors || []), ...diagnostics.consoleErrors],
+    pageErrors: [...(value?.pageErrors || []), ...diagnostics.pageErrors.map((e) => e.text || String(e))],
+    rejections: value?.rejections || [],
   }
 }
 
 function assertNoPageErrors(failures) {
   if (!failures.consoleErrors.length && !failures.pageErrors.length && !failures.rejections.length) return
-  throw new ToolError([
-    `控制台错误 ${failures.consoleErrors.length} 条`,
-    `页面未捕获异常 ${failures.pageErrors.length} 条`,
-    `未处理 Promise 拒绝 ${failures.rejections.length} 条`,
-    ...failures.consoleErrors,
-    ...failures.pageErrors,
-    ...failures.rejections,
-  ].join('\n'))
+  throw new Error(
+    [
+      `控制台错误 ${failures.consoleErrors.length} 条`,
+      `页面未捕获异常 ${failures.pageErrors.length} 条`,
+      `未处理 Promise 拒绝 ${failures.rejections.length} 条`,
+      ...failures.consoleErrors,
+      ...failures.pageErrors,
+      ...failures.rejections,
+    ].join('\n'),
+  )
 }
 
 function assertHealthyState(state) {
-  if (!state.groupMounted || !state.groupVisible) throw new ToolError('收藏类别切换组未健康挂载')
-  if (!state.searchMounted || !state.searchVisible) throw new ToolError('搜索框未健康挂载')
-  if (state.activeCount !== 1) throw new ToolError(`激活类别数量应为 1，实际 ${state.activeCount}`)
-  if (state.blockingAlert) throw new ToolError(`出现错误提示横幅：${state.blockingAlert}`)
-  if (state.starting) throw new ToolError('界面仍处于启动或异常状态，未恢复就绪')
-  if (state.readyState !== 'complete') throw new ToolError(`页面 readyState 非 complete：${state.readyState}`)
+  if (!state?.groupMounted || !state?.groupVisible) throw new Error('收藏类别切换组未健康挂载')
+  if (!state?.searchMounted || !state?.searchVisible) throw new Error('搜索框未健康挂载')
+  if (state.activeCount !== 1) throw new Error(`激活类别数量应为 1，实际 ${state.activeCount}`)
+  if (state.blockingAlert) throw new Error(`出现错误提示横幅：${state.blockingAlert}`)
+  if (state.starting) throw new Error('界面仍处于启动或异常状态，未恢复就绪')
+  if (state.readyState !== 'complete') throw new Error(`页面 readyState 非 complete：${state.readyState}`)
 }
 
-function verifyStep(driver) {
-  const health = driver.evaluate(HEALTH_STATE_EXPRESSION, '界面健康状态')
-  assertHealthyState(health)
-  const failures = readFailures(driver)
-  assertNoPageErrors(failures)
-  return { health, failures }
-}
-
-function jsonString(value) {
-  return JSON.stringify(value)
-}
-
-async function switchCategoryTab(driver, random) {
-  const labels = driver.evaluate(
-    `() => Array.from(document.querySelectorAll('[aria-label="收藏类别"] button[aria-label]')).map(element => element.getAttribute('aria-label') || '').filter(Boolean)`,
-    '类别标签列表',
+async function switchCategoryTab(connection, random) {
+  const labels = await evaluate(
+    connection,
+    `Array.from(document.querySelectorAll('[aria-label="收藏类别"] button[aria-label]')).map((el) => el.getAttribute('aria-label') || '').filter(Boolean)`,
   )
-  if (!labels.length) throw new ToolError('未找到收藏类别切换按钮')
+  if (!Array.isArray(labels) || !labels.length) throw new Error('未找到收藏类别切换按钮')
   const label = random.pick(labels)
-  driver.run(['click', `[aria-label="收藏类别"] button[aria-label=${jsonString(label)}]`])
-  await waitFor(`类别「${label}」激活`, () => {
-    const state = driver.evaluate(HEALTH_STATE_EXPRESSION, '类别激活状态')
-    return state.activeCount === 1 && state.activeLabel === label && !state.starting
-  })
+  await clickSelector(connection, `[aria-label="收藏类别"] button[aria-label=${JSON.stringify(label)}]`)
+  await waitForCondition(
+    `类别「${label}」激活`,
+    async () => {
+      const state = await evaluate(connection, HEALTH_STATE_EXPRESSION)
+      return state?.activeCount === 1 && state?.activeLabel === label && !state?.starting ? state : null
+    },
+    { timeoutMs: 20_000, intervalMs: 150 },
+  )
   return `切换到类别「${label}」`
 }
 
-async function fillSearch(driver, random) {
+async function fillSearch(connection, random) {
   const text = random.pick(SEARCH_TEXTS)
-  driver.run(['fill', SEARCH_INPUT_SELECTOR, text])
-  await waitFor(`搜索框写入「${text}」`, () => {
-    const value = driver.evaluate(
-      `() => { const input = document.querySelector(${jsonString(SEARCH_INPUT_SELECTOR)}); return input ? input.value : null }`,
-      '搜索框取值',
-    )
-    return value === text
-  })
+  await fillSelector(connection, SEARCH_INPUT_SELECTOR, text)
+  await waitForCondition(
+    `搜索框写入「${text}」`,
+    async () => {
+      const value = await evaluate(
+        connection,
+        `document.querySelector(${JSON.stringify(SEARCH_INPUT_SELECTOR)})?.value ?? null`,
+      )
+      return value === text ? value : null
+    },
+    { timeoutMs: 20_000, intervalMs: 100 },
+  )
   return `搜索框写入「${text}」`
 }
 
-async function clearSearch(driver) {
-  driver.run(['fill', SEARCH_INPUT_SELECTOR, ''])
-  await waitFor('搜索框清空', () => {
-    const value = driver.evaluate(
-      `() => { const input = document.querySelector(${jsonString(SEARCH_INPUT_SELECTOR)}); return input ? input.value : null }`,
-      '搜索框取值',
-    )
-    return value === ''
-  })
+async function clearSearch(connection) {
+  await fillSelector(connection, SEARCH_INPUT_SELECTOR, '')
+  await waitForCondition(
+    '搜索框清空',
+    async () => {
+      const value = await evaluate(
+        connection,
+        `document.querySelector(${JSON.stringify(SEARCH_INPUT_SELECTOR)})?.value ?? null`,
+      )
+      return value === '' ? true : null
+    },
+    { timeoutMs: 20_000, intervalMs: 100 },
+  )
   return '清空搜索框'
 }
 
-async function openAndCloseDialog(driver, random) {
-  const groupButtonLabel = driver.evaluate(
-    `() => {
+async function openAndCloseDialog(connection, random) {
+  const groupButtonLabel = await evaluate(
+    connection,
+    `(() => {
       const labels = ['新分组', '编辑分组']
-      const button = Array.from(document.querySelectorAll('button')).find(element => labels.includes((element.textContent || '').trim()) && !element.disabled)
+      const button = Array.from(document.querySelectorAll('button')).find((el) => labels.includes((el.textContent || '').trim()) && !el.disabled)
       return button ? (button.textContent || '').trim() : null
-    }`,
-    '分组编辑入口',
+    })()`,
   )
   const useGroupDialog = Boolean(groupButtonLabel) && random.next() < 0.5
   const triggerLabel = useGroupDialog ? groupButtonLabel : '设置'
   const expectedTitle = useGroupDialog ? /^(创建分组|编辑分组)$/ : /^设置$/
 
-  driver.run(['click', `button:has-text(${jsonString(triggerLabel)})`])
-  const title = await waitFor('目标弹窗打开', () => {
-    const currentTitle = driver.evaluate(
-      `() => {
-        const dialog = Array.from(document.querySelectorAll('.MuiDialog-root')).find(element => element.getClientRects().length > 0)
-        if (!dialog) return ''
-        const heading = dialog.querySelector('h2, h3')
-        return heading ? (heading.textContent || '').trim() : ''
-      }`,
-      '弹窗标题',
-    )
-    return expectedTitle.test(currentTitle) ? currentTitle : false
-  })
-  driver.run(['press', 'Escape'])
-  await waitFor('目标弹窗关闭', () => !driver.hasVisibleDialog())
+  const clicked = await evaluate(
+    connection,
+    `(() => {
+      const btn = Array.from(document.querySelectorAll('button')).find((el) => (el.textContent || '').trim() === ${JSON.stringify(triggerLabel)} && !el.disabled)
+      if (!btn) return false
+      btn.click()
+      return true
+    })()`,
+  )
+  if (!clicked) throw new Error(`未找到可点击按钮：${triggerLabel}`)
+
+  const title = await waitForCondition(
+    '目标弹窗打开',
+    async () => {
+      const currentTitle = await evaluate(
+        connection,
+        `(() => {
+          const dialog = Array.from(document.querySelectorAll('.MuiDialog-root')).find((el) => el.getClientRects().length > 0)
+          if (!dialog) return ''
+          const heading = dialog.querySelector('h2, h3')
+          return heading ? (heading.textContent || '').trim() : ''
+        })()`,
+      )
+      return expectedTitle.test(String(currentTitle || '')) ? currentTitle : null
+    },
+    { timeoutMs: 20_000, intervalMs: 150 },
+  )
+  await pressKey(connection, 'Escape')
+  await waitForCondition(
+    '目标弹窗关闭',
+    async () => (!(await hasVisibleDialog(connection)) ? true : null),
+    { timeoutMs: 20_000, intervalMs: 150 },
+  )
   return `打开并关闭「${title}」弹窗`
 }
 
-async function pressNavigationKey(driver, random) {
+async function pressNavigationKey(connection, random) {
   const key = random.pick(NAVIGATION_KEYS)
-  driver.run(['press', key])
+  await pressKey(connection, key)
   return `按下导航键 ${key}`
 }
 
-async function resizeViewport(driver, random) {
+async function resizeViewport(connection, random) {
   const preset = random.pick(VIEWPORT_PRESETS)
-  driver.run(['resize', String(preset.width), String(preset.height)])
-  await waitFor(`视口调整为 ${preset.width}x${preset.height}`, () => {
-    const viewport = driver.evaluate('() => ({ width: window.innerWidth, height: window.innerHeight })', '视口尺寸')
-    return viewport.width === preset.width && viewport.height === preset.height
-  })
+  await setViewport(connection, preset.width, preset.height)
+  await waitForCondition(
+    `视口调整为 ${preset.width}x${preset.height}`,
+    async () => {
+      const viewport = await evaluate(connection, `({ width: window.innerWidth, height: window.innerHeight })`)
+      return Math.abs(viewport.width - preset.width) <= 1 && Math.abs(viewport.height - preset.height) <= 1
+        ? viewport
+        : null
+    },
+    { timeoutMs: 15_000, intervalMs: 100 },
+  )
   return `视口调整为 ${preset.width}x${preset.height}`
 }
 
-async function reloadPage(driver) {
-  const before = readFailures(driver)
+async function reloadPage(connection, _random, diagnostics) {
+  const before = await collectFailures(connection, diagnostics)
   assertNoPageErrors(before)
-
-  driver.evaluate('() => { window.__foldersUiPropertyReloadMarker = "pending"; return true }', '重载标记')
-  driver.run(['reload'])
-  await waitFor('页面重载完成', () => {
-    const state = driver.evaluate(
-      '() => ({ marker: window.__foldersUiPropertyReloadMarker ?? null, readyState: document.readyState })',
-      '重载状态',
-    )
-    return state.marker === null && state.readyState === 'complete'
-  }, UI_READY_TIMEOUT_MS)
-
-  driver.evaluate(INSTALL_ERROR_LISTENERS, '重载后异常监听器')
-  await driver.waitReady('重载后界面就绪')
+  await reload(connection, { ignoreCache: true })
+  await waitReady(connection, '重载后界面就绪')
   return '页面重载并恢复就绪'
 }
 
@@ -683,63 +406,121 @@ const ACTION_EXECUTORS = {
   reload_page: reloadPage,
 }
 
-function mergeFailures(target, source) {
-  target.consoleErrors.push(...source.consoleErrors)
-  target.pageErrors.push(...source.pageErrors)
-  target.rejections.push(...source.rejections)
-}
+async function runVerification(options) {
+  const { seed, steps } = options
+  const repro = reproduceCommand(seed, steps)
+  const session = createSession('folders-ui-property', { repoRoot: REPO_ROOT })
+  let browser = null
+  let connection = null
+  let diagnostics = null
+  let keepOnFailure = false
 
-function writeReport(evidenceDir, report) {
-  const target = path.join(evidenceDir, REPORT_FILE)
-  fs.writeFileSync(target, `${JSON.stringify(report, null, 2)}\n`)
-  return target
-}
-
-async function runInner(options) {
-  const evidenceDir = requireDirectoryEnv('EUCLI_INST_EVIDENCE_DIR')
-  const leaseId = requireEnv('EUCLI_INST_LEASE_ID')
-  const dataDir = path.resolve(requireEnv('EUCLI_INST_DATA_DIR'))
-  const webPort = requireEnv('EUCLI_INST_PORT_WEB')
-  const session = sanitizeSessionName(`ui-property-${leaseId}`)
-  const playwrightCli = resolvePlaywrightCli()
-  const random = createRandom(options.seed)
+  const random = createRandom(seed)
   const report = {
     ok: false,
-    seed: options.seed,
-    steps: options.steps,
-    leaseId,
-    webPort: Number(webPort),
-    dataDir,
-    evidenceDir,
-    actionSpace: ACTIONS.map(action => ({ name: action.name, weight: action.weight })),
-    reproduceCommand: reproduceCommand(options.seed, options.steps),
+    seed,
+    steps,
+    sessionId: session.id,
+    pageUrl: null,
+    dataDir: session.dataDir,
+    actionSpace: ACTIONS.map((action) => ({ name: action.name, weight: action.weight })),
+    reproduceCommand: repro,
     trace: [],
+    failedStep: null,
     consoleErrors: [],
     pageErrors: [],
     rejections: [],
+    screenshot: null,
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    error: null,
   }
 
-  const driver = createPlaywrightDriver(playwrightCli, session, evidenceDir)
-
   try {
-    log(`内层启动：租约 ${leaseId}，seed=${options.seed}，steps=${options.steps}，证据目录 ${evidenceDir}`)
-    driver.run(['open', `http://127.0.0.1:${webPort}/`])
-    driver.run(['resize', String(INITIAL_VIEWPORT.width), String(INITIAL_VIEWPORT.height)])
-    const viewport = driver.evaluate('() => ({ width: window.innerWidth, height: window.innerHeight })', '初始视口尺寸')
-    if (viewport.width !== INITIAL_VIEWPORT.width || viewport.height !== INITIAL_VIEWPORT.height) {
-      throw new ToolError(`初始视口不是 ${INITIAL_VIEWPORT.width}x${INITIAL_VIEWPORT.height}：${viewport.width}x${viewport.height}`)
+    let backendExe = options.backendExe ? path.resolve(options.backendExe) : ''
+    if (backendExe) {
+      if (!fs.existsSync(backendExe) || !fs.statSync(backendExe).isFile()) {
+        throw new Error(`--backend-exe 指向的文件不存在：${backendExe}`)
+      }
+      log(`复用侧车：${backendExe}`)
+    } else {
+      backendExe = buildBackend(session.tempDir)
     }
-    driver.evaluate(INSTALL_ERROR_LISTENERS, '异常监听器')
-    await driver.waitReady('主界面就绪')
-    log('主界面就绪，开始随机属性探索')
 
-    for (let step = 1; step <= options.steps; step += 1) {
+    const webPort = session.trackPort(await reserveLoopbackPort())
+    const pageUrl = `http://127.0.0.1:${webPort}/`
+    report.pageUrl = pageUrl
+
+    const harness = session.spawn(
+      'dev-web-harness',
+      process.execPath,
+      [
+        HARNESS_SCRIPT,
+        '--web-port',
+        String(webPort),
+        '--data-dir',
+        session.dataDir,
+        '--temp-dir',
+        session.tempDir,
+        '--backend-exe',
+        backendExe,
+        '--vite-cache-dir',
+        path.join(session.tempDir, 'vite-cache'),
+      ],
+      {
+        cwd: REPO_ROOT,
+        env: session.isolatedEnv(),
+      },
+    )
+
+    const endpoint = await waitForCondition(
+      'dev-web 开发桥接端点',
+      async () => {
+        if (harness.exited()) {
+          throw new Error(`dev-web-harness 提前退出：\n${harness.stderr() || harness.stdout()}`)
+        }
+        try {
+          const response = await fetch(`http://127.0.0.1:${webPort}${DEV_ENDPOINT_ROUTE}`, {
+            cache: 'no-store',
+            signal: AbortSignal.timeout(5_000),
+          })
+          return response.ok ? await response.json() : null
+        } catch {
+          return null
+        }
+      },
+      { timeoutMs: 60_000, intervalMs: 250 },
+    )
+    const wsPort = Number(new URL(String(endpoint.url)).port)
+    if (Number.isInteger(wsPort) && wsPort > 0) session.trackPort(wsPort)
+
+    const browserPath = resolveBrowserExecutable()
+    if (!browserPath) {
+      throw new Error('未找到可用的 Chromium/Edge 可执行文件；可用 FAST_WINDOW_CDP_BROWSER 指定')
+    }
+    browser = await launchHeadlessBrowser({
+      executablePath: browserPath,
+      profileDir: path.join(session.tempDir, 'browser-profile'),
+    })
+    const targets = await waitForPageTarget(browser.port, { timeoutMs: 20_000 })
+    connection = await attachPageTarget(targets[0])
+    diagnostics = collectDiagnostics(connection)
+
+    await setViewport(connection, INITIAL_VIEWPORT.width, INITIAL_VIEWPORT.height)
+    await addInitScript(connection, INIT_ERROR_CAPTURE_SCRIPT)
+    await navigate(connection, pageUrl, { timeoutMs: 60_000 })
+    await waitReady(connection, '主界面就绪')
+    log(`主界面就绪，开始随机属性探索（seed=${seed}，steps=${steps}）`)
+
+    for (let step = 1; step <= steps; step += 1) {
       const action = random.weighted(ACTIONS)
       let detail = ''
       try {
-        detail = await ACTION_EXECUTORS[action.name](driver, random)
-        const { health, failures } = verifyStep(driver)
-        mergeFailures(report, failures)
+        detail = await ACTION_EXECUTORS[action.name](connection, random, diagnostics)
+        const health = await evaluate(connection, HEALTH_STATE_EXPRESSION)
+        assertHealthyState(health)
+        const failures = await collectFailures(connection, diagnostics)
+        assertNoPageErrors(failures)
         report.trace.push({
           step,
           action: action.name,
@@ -756,7 +537,7 @@ async function runInner(options) {
             rejections: failures.rejections.length,
           },
         })
-        log(`步骤 ${step}/${options.steps} 通过：${action.name}（${detail}）`)
+        log(`步骤 ${step}/${steps} 通过：${action.name}（${detail}）`)
       } catch (error) {
         report.trace.push({ step, action: action.name, detail, ok: false, error: errorText(error) })
         report.failedStep = step
@@ -764,43 +545,74 @@ async function runInner(options) {
       }
     }
 
-    report.screenshot = FINAL_SCREENSHOT_FILE
-    report.screenshotBytes = driver.screenshot(FINAL_SCREENSHOT_FILE)
-    report.ok = true
-    log(`PASS：${options.steps} 步随机属性探索全部通过（seed=${options.seed}）`)
-  } catch (error) {
-    report.ok = false
-    report.error = errorText(error)
-    try {
-      report.failureScreenshot = FAILURE_SCREENSHOT_FILE
-      report.failureScreenshotBytes = driver.screenshot(FAILURE_SCREENSHOT_FILE)
-    } catch (screenshotError) {
-      report.failureScreenshotError = errorText(screenshotError)
+    const screenshotBytes = await captureScreenshot(
+      connection,
+      path.join(session.evidenceDir, FINAL_SCREENSHOT_FILE),
+    )
+    report.screenshot = { file: FINAL_SCREENSHOT_FILE, bytes: screenshotBytes }
+    if (screenshotBytes <= 1024) {
+      throw new Error(`终态截图小于 1KB（${screenshotBytes} 字节）`)
     }
-    process.stderr.write(`[verify-ui-property] 失败：${errorText(error)}\n`)
-    process.stderr.write(`[verify-ui-property] 复现命令：${reproduceCommand(options.seed, options.steps)}\n`)
-    throw error
+
+    diagnostics.dispose()
+    diagnostics = null
+    connection.close()
+    connection = null
+    await browser.close()
+    browser = null
+
+    await session.stopAll()
+    await session.assertTrackedPortsClosed()
+    session.assertSentinelClean('verify-ui-property')
+    session.assertWorkspaceClean('verify-ui-property')
+
+    report.ok = true
+    report.finishedAt = new Date().toISOString()
+    session.writeEvidenceJson(REPORT_FILE, report)
+    log(`PASS：${steps} 步随机属性探索全部通过（seed=${seed}，session=${session.id}，screenshot=${screenshotBytes}B）`)
+    return 0
+  } catch (error) {
+    keepOnFailure = true
+    report.error = errorText(error)
+    if (connection) {
+      try {
+        const bytes = await captureScreenshot(
+          connection,
+          path.join(session.evidenceDir, FAILURE_SCREENSHOT_FILE),
+        )
+        report.screenshot = { file: FAILURE_SCREENSHOT_FILE, bytes }
+      } catch (screenshotError) {
+        process.stderr.write(`[verify-ui-property] 故障截图失败：${errorText(screenshotError)}\n`)
+      }
+    }
+    report.finishedAt = new Date().toISOString()
+    const reportPath = session.writeEvidenceJson(REPORT_FILE, report)
+    process.stderr.write(`[verify-ui-property] 探索失败：${report.error}\n`)
+    process.stderr.write(`[verify-ui-property] 故障留证：${reportPath}\n`)
+    process.stderr.write(`[verify-ui-property] 复现命令：${repro}\n`)
+    return 1
   } finally {
-    driver.close()
-    const reportPath = writeReport(evidenceDir, report)
-    log(`内层报告：${reportPath}`)
+    diagnostics?.dispose()
+    connection?.close()
+    if (browser) await browser.close()
+    await session.close({ keepDir: keepOnFailure, verifyPorts: false })
   }
 }
 
-// ---------------------------------------------------------------------------
-// 入口
-// ---------------------------------------------------------------------------
-
-async function main() {
-  const options = parseArgs(process.argv.slice(2))
-  if (options.inner) {
-    await runInner(options)
-    return
+async function main(argv) {
+  const options = parseArgs(argv)
+  if (options.help) {
+    process.stdout.write(HELP_TEXT)
+    return 0
   }
-  await runOuter(options)
+  return await runVerification(options)
 }
 
-main().catch(error => {
-  process.stderr.write(`[verify-ui-property] 错误：${errorText(error)}\n`)
-  process.exitCode = 1
-})
+main(process.argv.slice(2))
+  .then((code) => {
+    process.exitCode = code
+  })
+  .catch((error) => {
+    process.stderr.write(`[verify-ui-property] ${errorText(error)}\n`)
+    process.exitCode = 2
+  })

@@ -10,10 +10,11 @@
 | --- | --- | --- |
 | [`verify-static-lint`](verify-static-lint/README.md) | `node .dev-tools/general-verification-tools/verify-static-lint/run.mjs` | 三语言统一静态检查：`tsc --noEmit`、`eslint .`、Go `golangci-lint`、Rust `cargo clippy -- -D warnings`；`--rust-test` 复用同一零污染保护执行 Rust 单测 |
 | [`verify-secret-scan`](verify-secret-scan/README.md) | `node .dev-tools/general-verification-tools/verify-secret-scan/run.mjs` | 静态密钥扫描：以仓根 `.gitleaks.toml`（继承上游默认规则集）扫描工作树、暂存区与全量历史，命中内容强制脱敏 |
-| [`verify-ui-light`](verify-ui-light/README.md) | `node .dev-tools/general-verification-tools/verify-ui-light/run.mjs` | 轻量快检档：`eucli-inst` 托管真实 Go 后台与 Vite 开发服务器，无头 `playwright-cli` 完成核心交互、外部控制与真实 CLI 联动、全部分组持久化和截图留证 |
-| [`verify-ui-property`](verify-ui-property/README.md) | `node .dev-tools/general-verification-tools/verify-ui-property/run.mjs` | 界面级随机属性探索：确定性 Mulberry32 序列驱动多步加权交互，逐步校验硬不变量，失败时留存种子、完整轨迹与故障截图 |
-| [`verify-desktop-silent`](verify-desktop-silent/README.md) | `node .dev-tools/general-verification-tools/verify-desktop-silent/run.mjs` | 完整静默实机档：租约内组装桌面副本并静默启动真实 Tauri 客户端，硬验收隐藏窗口、进程树清零、CDP 端口关闭与真机运行时 |
-| [`verify-testdata`](verify-testdata/README.md) | `node .dev-tools/general-verification-tools/verify-testdata/run.mjs` | 测试数据端到端验收：`eucli-inst` 租约内真实侧车 RPC 核验生成数据、冻结异常样本反证与 `clean` 安全回收 |
+| [`verify-isolation`](verify-isolation/README.md) | `node .dev-tools/general-verification-tools/verify-isolation/run.mjs` | 完整自隔离自检：同机双侧车/双桌面并发隔离、数据目录锁冲突拒绝、端口冲突拒绝、`CLI > Env > launch.local.json` 优先级、哨兵主目录与工作区零污染 |
+| [`verify-ui-light`](verify-ui-light/README.md) | `node .dev-tools/general-verification-tools/verify-ui-light/run.mjs` | 轻量快检档：仓内 `localinst` 自隔离会话托管真实 Go 后台与 Vite 开发服务器，无头原生 CDP 完成核心交互、外部控制与真实 CLI 联动、全部分组持久化和截图留证 |
+| [`verify-ui-property`](verify-ui-property/README.md) | `node .dev-tools/general-verification-tools/verify-ui-property/run.mjs` | 界面级随机属性探索：确定性 Mulberry32 序列驱动无头原生 CDP 执行多步加权交互，逐步校验硬不变量，失败时留存种子、完整轨迹与故障截图 |
+| [`verify-desktop-silent`](verify-desktop-silent/README.md) | `node .dev-tools/general-verification-tools/verify-desktop-silent/run.mjs` | 完整静默实机档：隔离目录内组装桌面副本并通过 CLI 参数静默启动真实 Tauri 客户端，原生 CDP 硬验收隐藏窗口、进程树清零、CDP 端口关闭与真机运行时 |
+| [`verify-testdata`](verify-testdata/README.md) | `node .dev-tools/general-verification-tools/verify-testdata/run.mjs` | 测试数据端到端验收：仓内 `localinst` 自隔离会话内真实侧车 RPC 核验生成数据、冻结异常样本反证与 `clean` 安全回收 |
 
 ## `eucli-run` 封装入口
 
@@ -22,9 +23,10 @@
 | 封装 | 串行动作 | 用途 |
 | --- | --- | --- |
 | `verify-static` | `atom-static-lint` → `atom-secret-scan` → `atom-version-check` | 静态检查、密钥扫描与版本一致性 |
-| `verify-unit` | `atom-test-build` → `atom-test-unit` → `atom-test-layout` → `atom-test-go` → `atom-test-cli` → `atom-test-cli-integration` → `atom-test-rust` → `atom-test-property` → `atom-test-secret-scan` → `atom-test-testdata` | 构建脚本单测、Vitest 单测、布局分组单测、Go 与 CLI 单测、真实 CLI 进程联测、Rust 单测、域属性单测、密钥扫描单测与测试数据生成器单测 |
+| `verify-unit` | `atom-test-build` → `atom-test-unit` → `atom-test-layout` → `atom-test-go` → `atom-test-cli` → `atom-test-cli-integration` → `atom-test-rust` → `atom-test-property` → `atom-test-secret-scan` → `atom-test-testdata` → `atom-test-localinst` | 构建脚本单测、Vitest 单测、布局分组单测、Go 与 CLI 单测、真实 CLI 进程联测、Rust 单测、域属性单测、密钥扫描单测、测试数据生成器单测与自隔离公共层单测 |
 | `verify-ui-fast` | `atom-ui-light` → `atom-ui-property` | 轻量界面验收与界面级随机属性探索 |
-| `verify-all` | `verify-static` → `verify-unit` → `verify-ui-fast` → `atom-inst-testdata` → `atom-desktop-silent` | 全量闭环：静态、单测、界面快检、测试数据真机验收与静默桌面验收 |
+| `verify-instances` | `atom-verify-isolation` → `atom-inst-testdata` → `verify-ui-fast` → `atom-desktop-silent` | 实机全链路验收：自隔离自检、测试数据真机验收、界面快检与属性探索、静默桌面验收 |
+| `verify-all` | `verify-static` → `verify-unit` → `verify-instances` | 全量闭环：静态、单测与实机全链路验收 |
 | `verify-fast` | `verify-static` → `atom-test-property` → `atom-test-cli-integration` → `atom-ui-light` | 静态检查、域属性单测与CLI 联调和轻量界面验收的快速回归 |
 
 密钥扫描相关动作：
@@ -55,4 +57,4 @@ eucli-run run folders verify-unit
 
 封装统一由仓库内置的零依赖动作执行器 `scripts/run-eucli-actions.mjs` 驱动：只按动作名从 `eucli-run.json` 取值并串行执行，支持封装嵌套调用、以调用栈阻止循环引用，任一动作失败立即透传退出码；与 GitHub Actions Windows 云端 CI 共享同一套执行语义。
 
-<!-- edm-dep: eucli-run.json @ 2a4d24c0faf9 -->
+<!-- edm-dep: eucli-run.json @ 94e08c9e5b4d -->

@@ -277,3 +277,43 @@ func TestLayoutCLIFlagsExportImportAndRendering(t *testing.T) {
 	// --output on non-export command rejected.
 	invoke(t, usageError, "", append(base, "layout", "get", "-c", "url", "-o", exportFile)...)
 }
+
+func TestEnvParameterizationPrecedenceCLIOverEnvOverConfig(t *testing.T) {
+	fileCfgPath := filepath.Join(t.TempDir(), "env-selected-config.json")
+	fileKey := strings.Repeat("f", 32)
+	envKey := strings.Repeat("e", 32)
+	cliKey := strings.Repeat("c", 32)
+
+	var seenKey string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenKey = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		_ = json.NewEncoder(w).Encode(control.Reply{OK: true, Operation: "health"})
+	}))
+	defer server.Close()
+	port := strings.TrimPrefix(server.URL, "http://127.0.0.1:")
+
+	t.Setenv("FOLDERS_CLI_CONFIG", fileCfgPath)
+	outPath := invoke(t, success, "", "config", "path")
+	if !strings.Contains(outPath, "env-selected-config.json") {
+		t.Fatalf("expected FOLDERS_CLI_CONFIG path, got: %s", outPath)
+	}
+	invoke(t, success, fileKey+"\n", "config", "set", "--port", "1", "--key-file", "-")
+
+	// Env overrides config file.
+	t.Setenv("FOLDERS_CLI_PORT", port)
+	t.Setenv("FOLDERS_CLI_KEY", envKey)
+	invoke(t, success, "", "health", "--json")
+	if seenKey != envKey {
+		t.Fatalf("expected env key %q, got %q", envKey, seenKey)
+	}
+
+	// CLI overrides Env and config file.
+	invoke(t, success, "", "health", "--port", port, "--key", cliKey, "--json")
+	if seenKey != cliKey {
+		t.Fatalf("expected cli key %q, got %q", cliKey, seenKey)
+	}
+
+	// Invalid env port fails fast.
+	t.Setenv("FOLDERS_CLI_PORT", "invalid")
+	invoke(t, environmentError, "", "health", "--json")
+}

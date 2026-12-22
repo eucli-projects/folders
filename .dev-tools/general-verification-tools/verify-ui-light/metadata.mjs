@@ -1,4 +1,4 @@
-// Runs in Playwright. Dispatch paste on the isolated document, never change the user's OS clipboard.
+// Runs via native CDP page driver. Dispatch paste on the isolated document, never change the user's OS clipboard.
 export async function pasteURLs(page, { base }) {
   await page.evaluate(urls => {
     for (const text of urls) {

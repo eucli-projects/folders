@@ -3,7 +3,7 @@
 //    including rapid consecutive category switching without race poisoning.
 // 2. Right-click editing of both desktop and container-member items in "全部" view,
 //    verifying live sync to "全部" and the source category without corrupting placement.
-// Each browser step is self-contained: playwright-cli evaluates only scenario.toString().
+// Each browser step runs through the native CDP page driver.
 
 async function selectCategoryStep(page, { label }) {
   await page.locator(`button[aria-label="${label}"]`).click()
@@ -177,15 +177,15 @@ async function verifyAllViewRestoredContainerItemStep(page, { containerName, con
 
 export async function verifyCategoryMemoryAndAllEdit({ driver, reload, steps }) {
   // 1. Rapid switch across all 4 categories ending on "全部" -> reload -> must stay on "全部".
-  driver.step(rapidSwitchToCategoryStep, { sequence: ['网址', '文件夹', '文件', '全部'] })
+  await driver.step(rapidSwitchToCategoryStep, { sequence: ['网址', '文件夹', '文件', '全部'] })
   await reload()
-  driver.step(assertCategoryRememberedStep, { label: '全部' })
+  await driver.step(assertCategoryRememberedStep, { label: '全部' })
 
   // 2. Verify each remaining category persists across reload.
   for (const label of ['文件夹', '文件', '网址']) {
-    driver.step(selectCategoryStep, { label })
+    await driver.step(selectCategoryStep, { label })
     await reload()
-    driver.step(assertCategoryRememberedStep, { label })
+    await driver.step(assertCategoryRememberedStep, { label })
   }
   steps.push('category-memory-all-four-persisted')
 
@@ -197,8 +197,8 @@ export async function verifyCategoryMemoryAndAllEdit({ driver, reload, steps }) 
     containerName: '全部编辑测试夹',
     folderPath: 'E:\\FoldersVerify\\AllEditDemo',
   }
-  driver.step(verifyAllViewEditStep, names)
+  await driver.step(verifyAllViewEditStep, names)
   await reload()
-  driver.step(verifyAllViewRestoredContainerItemStep, names)
+  await driver.step(verifyAllViewRestoredContainerItemStep, names)
   steps.push('all-view-item-edit-desktop-and-container')
 }

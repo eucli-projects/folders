@@ -131,6 +131,9 @@ func execute(in invocation, reply control.Reply) (control.Reply, int, error) {
 		}
 		return done(cfg.Display(file))
 	}
+	if err := cfg.ApplyEnv(os.LookupEnv); err != nil {
+		return reply, environmentError, err
+	}
 	if err := cfg.Apply(in.args); err != nil {
 		return reply, usageError, err
 	}

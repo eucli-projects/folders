@@ -4,47 +4,43 @@
 
 让同一个 App 在一台机器上同时跑多份、互不干扰。
 
+## 覆盖优先级
+
+所有运行期隔离参数严格遵循 `CLI > Env > launch.local.json > 默认值`，显式传入非法值一律当场报错拒绝启动：
+
+| 项 | CLI 参数 | 环境变量 | `launch.local.json` 字段 | 不写时 |
+|---|---|---|---|---|
+| 实例名 | `--instance <id>` | `FOLDERS_INSTANCE` | `instance` | 用默认标识 |
+| 实例根目录 | `--data-dir <abs>` | `FOLDERS_DATA_DIR` | `dataDir` | 程序本体旁边 |
+| 侧车端口 | `--backend-port <0\|1024-65535>` | `FOLDERS_BACKEND_PORT` | `backendPort` | `0`（动态分配） |
+| WebView2 CDP 端口 | `--cdp-port <1024-65535>` | `FOLDERS_CDP_PORT` | `cdpPort` | 不开启远程调试 |
+| 前端开发端口 | — | — | `devServerPort` | `1435` |
+
+显式指定 `dataDir` 时：
+- 应用数据写入 `<dataDir>/data`（Go 侧车持有 `<dataDir>/data/.folders.lock` 排他锁，冲突时以 `FOLDERS_DATA_DIR_IN_USE` 立即失败）；
+- WebView2 用户数据收口于 `<dataDir>/webview2`（忽略外部 `WEBVIEW2_USER_DATA_FOLDER`）；
+- 单实例状态文件收口于 `<dataDir>/single-instance.json`，不越界写入宿主机系统目录。
+
 ## 文件
 
 - `launch.example.json`：示例，进 git。花括号里的是占位，开分支时由 eucli-cf 替换成这个分支的值。
 - `launch.local.json`：真正生效的那份，不进 git。开分支时自动生成；手工使用时把示例复制过来，把占位换成实际的值。
 
-## 配置项
-
-| 项 | 作用 | 不写时 |
-|---|---|---|
-| `instance` | 实例名，追加到程序标识后，单实例锁按它区分 | 用默认标识 |
-| `dataDir` | 实例根目录（绝对路径），其下放 `data`（应用数据）与 `webview2`（内嵌浏览器内核数据） | 程序本体旁边 |
-| `devServerPort` | 开发时前端开发服务器的端口 | 1435 |
-
-三项都可省略；整个文件不存在时，App 按默认方式启动。
-
 ## 生效路径
 
 - `pnpm run build:resources`（开发启动与开发构建都会执行）把 `launch.local.json` 复制到开发程序本体旁边；本地没有这份文件时，同时清掉本体旁边残留的旧副本。
-- App 启动时只读本体旁边的这一份，与从哪里启动无关。
+- App 启动时只读本体旁边的 `launch.local.json`，再按 `CLI > Env > 文件` 合并生效。
 - `pnpm run dev`（vite 配置）与 `pnpm run tauri:dev` 都按 `devServerPort` 对齐前端开发服务器端口。
-- 正式发版包从不包含这份文件。
+- 正式发版包从不包含 `launch.local.json`。
 
-## 托管验收清单（eucli-inst）
+## 仓内自隔离与实机验收
 
-两份声明式清单把整套运行数据托管到 `eucli-inst` 的租约临时目录，配合 `[protect] git_clean = true` 保证源码工作区零污染：
+所有本地与云端实机验收统一由仓内零依赖公共层 `.dev-tools/common/localinst/` 驱动（不依赖外部进程托管服务）：
 
-| 清单 | 用途 | 资源与进程 |
-|---|---|---|
-| [`eucli-inst.toml`](eucli-inst.toml) | 轻量快检档：真实 Go 后台 + Vite 开发服务器 | `web` 动态端口；`data` / `temp` / `logs` / `evidence` 隔离目录；`scripts/dev-web-harness.mjs` 负责注入 `FOLDERS_DEV_BACKEND_URL` / `FOLDERS_DEV_BACKEND_TOKEN` / `FOLDERS_DEV_DATA_DIR` |
-| [`eucli-inst-desktop.toml`](eucli-inst-desktop.toml) | 完整静默实机档：租约内组装桌面副本并静默启动真实 Tauri 客户端 | `cdp` 动态端口；`data` / `temp` / `logs` / `user_data` / `evidence` 隔离目录；`scripts/launch-desktop-silent.mjs` 负责复制应用包、写出 `launch.local.json` 并注入 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` |
-
-模板变量：
-
-- `{{port.web}}` / `{{port.cdp}}`：由 `eucli-inst` 分配的防冲突端口；
-- `{{dir.data}}` / `{{dir.temp}}` 等：租约隔离目录；
-- `{{instance}}`：本次租约实例名，用于桌面单实例标识；
-- `{{var.backend_exe}}` / `{{var.app_dir}}`：由验收脚本通过 `--var` 注入的后台可执行文件与源应用包目录。
-
-对应验收原子：
-
+- [完整隔离自检（verify-isolation）](../.dev-tools/general-verification-tools/verify-isolation/README.md)
+- [测试数据端到端验收（verify-testdata）](../.dev-tools/general-verification-tools/verify-testdata/README.md)
 - [轻量快检档验收（verify-ui-light）](../.dev-tools/general-verification-tools/verify-ui-light/README.md)
+- [界面级随机属性探索（verify-ui-property）](../.dev-tools/general-verification-tools/verify-ui-property/README.md)
 - [完整静默实机档验收（verify-desktop-silent）](../.dev-tools/general-verification-tools/verify-desktop-silent/README.md)
 
 <!-- edm-dep: launch/launch.example.json @ 41e586bc405c -->

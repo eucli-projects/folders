@@ -1,37 +1,35 @@
 #!/usr/bin/env node
-// verify-testdata：folders 测试数据生成器端到端验收原子。
+// verify-testdata：folders 测试数据生成器端到端验收原子（仓内自隔离会话，零外部租约依赖）。
 //
-// 场景 A：在 eucli-inst 命名租约内用 eucli-testdata 灌入 showcase 预设，
-// 再以 --append --topics custom-inject 追加定向标记；通过 eucli-inst up 拉起
-// 真实轻量托管实例（真实编译的 folders-backend.exe 与 Vite 开发服务器），
-// 经真实 WebSocket RPC 逐项核验分类、分组、条目、容器、聚合视图、壁纸与图标。
-// 最后断言 down 的 protectReport.clean、租约释放与源工作区零污染。
+// 场景 A：在 localinst 隔离会话内用 eucli-testdata 灌入 showcase 预设，
+// 再以 --append --topics custom-inject 追加定向标记；通过 dev-web-harness 拉起
+// 真实编译的 folders-backend.exe 与 Vite 开发服务器，经真实 WebSocket RPC
+// 逐项核验分类、分组、条目、容器、聚合视图、壁纸与图标；最后断言端口关闭、
+// 哨兵主目录全空与源码工作区零污染。
 //
 // 场景 B：用冻结异常样本对真实侧车做反证：future-version 启动必须显式拒绝，
 // corrupt-data / corrupt-migrations 必须显式报错且不静默覆盖损坏字节；
 // 最后验证 eucli-testdata clean 的安全回收与非生成器目录拒绝。
-//
-// 协议对齐 backend-go/rpc_protocol.go：请求帧 { id, type: "request", method, params }，
-// 响应帧 { id, type: "response", ok, result?, error? }。
-//
-// 全程零源码工作区污染：侧车编译到系统临时目录，所有租约与临时目录在 finally 中回收。
-
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import {
+  createSession,
+  reserveLoopbackPort,
+  samePath,
+  waitForCondition,
+} from '../../common/localinst/index.mjs'
 import { DATA_FILE, CONCRETE_CATEGORY_IDS } from '../../eucli-testdata/engine/data-io.mjs'
 import { stableStringify } from '../../eucli-testdata/engine/validation.mjs'
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url)
 const SCRIPT_DIR = path.dirname(SCRIPT_PATH)
-// 从 .dev-tools/general-verification-tools/verify-testdata/ 上溯 3 级即仓库根。
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..', '..')
 const TESTDATA_CLI = path.join(REPO_ROOT, '.dev-tools', 'eucli-testdata', 'cli.mjs')
-const MANIFEST_REL = 'launch/eucli-inst.toml'
+const HARNESS_SCRIPT = path.join(REPO_ROOT, 'scripts', 'dev-web-harness.mjs')
 
 const IS_WINDOWS = process.platform === 'win32'
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
@@ -58,17 +56,12 @@ const INJECT_SPEC = {
 const WALLPAPER_ASSET_PATTERN = /^wallpapers\/[0-9a-f]{40}\.png$/u
 const ICON_FILE_PATTERN = /^[0-9a-f]{40}\.png$/u
 
-const BACKEND_BUILD_TIMEOUT_MS = 180000
-const INST_UP_TIMEOUT_MS = 180000
-const INST_DOWN_TIMEOUT_MS = 60000
-const INST_COMMAND_TIMEOUT_MS = 60000
-const SIDECAR_EXIT_TIMEOUT_MS = 30000
-const DEV_ENDPOINT_TIMEOUT_MS = 20000
-const DEV_ENDPOINT_REQUEST_TIMEOUT_MS = 5000
-const RPC_CONNECT_TIMEOUT_MS = 10000
-const RPC_REQUEST_TIMEOUT_MS = 15000
-const POLL_INTERVAL_MS = 250
-const STOP_CHILD_TIMEOUT_MS = 5000
+const BACKEND_BUILD_TIMEOUT_MS = 180_000
+const SIDECAR_EXIT_TIMEOUT_MS = 30_000
+const DEV_ENDPOINT_TIMEOUT_MS = 60_000
+const DEV_ENDPOINT_REQUEST_TIMEOUT_MS = 5_000
+const RPC_CONNECT_TIMEOUT_MS = 10_000
+const RPC_REQUEST_TIMEOUT_MS = 15_000
 
 // ---------------------------------------------------------------------------
 // 通用工具
@@ -95,50 +88,12 @@ function assert(condition, message) {
   if (!condition) throw new Error(message)
 }
 
-function delay(milliseconds) {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds))
-}
-
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-// JSON 字段顺序由 Go 结构体决定，比较时必须忽略键序、只比较语义。
 function sameJson(left, right) {
   return stableStringify(left) === stableStringify(right)
-}
-
-async function pollUntil(description, probe, timeoutMs) {
-  const deadline = Date.now() + timeoutMs
-  let lastObservation = null
-  while (Date.now() <= deadline) {
-    try {
-      const value = await probe()
-      if (value !== undefined) return value
-      lastObservation = value
-    } catch (error) {
-      lastObservation = { error: errorText(error) }
-    }
-    await delay(POLL_INTERVAL_MS)
-  }
-  throw new Error(
-    `等待「${description}」超时（${timeoutMs}ms）；最后一次观测：${compactOutput(JSON.stringify(lastObservation))}`,
-  )
-}
-
-function normalizedPathForCompare(value) {
-  const resolved = path.resolve(String(value || ''))
-  try {
-    return fs.realpathSync.native(resolved)
-  } catch {
-    return resolved
-  }
-}
-
-function samePath(left, right) {
-  const leftPath = normalizedPathForCompare(left)
-  const rightPath = normalizedPathForCompare(right)
-  return IS_WINDOWS ? leftPath.toLowerCase() === rightPath.toLowerCase() : leftPath === rightPath
 }
 
 function runProcess(command, args, options = {}) {
@@ -146,7 +101,7 @@ function runProcess(command, args, options = {}) {
     cwd: options.cwd ?? REPO_ROOT,
     encoding: 'utf8',
     windowsHide: true,
-    timeout: options.timeoutMs ?? INST_COMMAND_TIMEOUT_MS,
+    timeout: options.timeoutMs ?? 60_000,
     maxBuffer: 32 * 1024 * 1024,
     env: options.env ?? process.env,
   })
@@ -164,49 +119,14 @@ export function parseJsonOutput(stdout, label = '命令输出') {
   }
 }
 
-function parseOptionalJson(stdout) {
-  const text = String(stdout ?? '').trim()
-  if (text === '') return null
-  try {
-    return JSON.parse(text)
-  } catch {
-    return null
-  }
-}
-
 function runTestdata(args, label) {
-  const result = runProcess(process.execPath, [TESTDATA_CLI, ...args], { timeoutMs: 120000 })
+  const result = runProcess(process.execPath, [TESTDATA_CLI, ...args], { timeoutMs: 120_000 })
   if (result.status !== 0) {
     throw new Error(
       `${label}失败（退出码 ${result.status ?? 'null'}）：${compactOutput(result.stderr || result.stdout)}`,
     )
   }
   return parseJsonOutput(result.stdout, label)
-}
-
-function runInst(args, label, options = {}) {
-  const result = runProcess('eucli-inst', args, {
-    timeoutMs: options.timeoutMs ?? INST_COMMAND_TIMEOUT_MS,
-  })
-  const payload = parseOptionalJson(result.stdout)
-  if (result.status !== 0 && !options.allowFailure) {
-    const detail = isPlainObject(payload?.error)
-      ? `${payload.error.code || 'UNKNOWN'} ${payload.error.message || ''}`.trim()
-      : compactOutput(result.stderr || result.stdout)
-    throw new Error(`${label}失败（退出码 ${result.status ?? 'null'}）：${detail}`)
-  }
-  return {
-    status: result.status,
-    payload,
-    stdout: String(result.stdout || ''),
-    stderr: String(result.stderr || ''),
-  }
-}
-
-function expectInstSuccess(args, label, options = {}) {
-  const run = runInst(args, label, options)
-  assert(run.payload?.ok === true, `${label}未返回 ok: true：${compactOutput(run.stdout || run.stderr)}`)
-  return run.payload.data
 }
 
 // ---------------------------------------------------------------------------
@@ -248,7 +168,6 @@ function assertItemVector(items, categoryId, label) {
   }
 }
 
-// 真实侧车读回的视图必须与生成器落盘的分类工作区逐字段一致。
 export function assertCategoryMatchesFixture(view, fixtureCategory, expected) {
   assert(isPlainObject(view), 'collections.category.get 结果不是对象')
   assert(view.id === fixtureCategory.id, `分类 id 不一致：${String(view.id)} ≠ ${fixtureCategory.id}`)
@@ -364,9 +283,11 @@ export function assertWallpaperDeckPayload(deck, doc) {
 }
 
 export function isPngBuffer(buffer) {
-  return Buffer.isBuffer(buffer)
-    && buffer.length > PNG_SIGNATURE.length
-    && buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
+  return (
+    Buffer.isBuffer(buffer) &&
+    buffer.length > PNG_SIGNATURE.length &&
+    buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
+  )
 }
 
 export function assertAssetPngFiles(dataDir, wallpaperAssetIds) {
@@ -518,95 +439,8 @@ function recordCheck(name, detail) {
 }
 
 // ---------------------------------------------------------------------------
-// 场景 A：命名租约 + 轻量托管实例 + 真实本地侧车 IPC
+// 场景 A：仓内自隔离会话 + 真实 dev-web-harness + 真实侧车 RPC
 // ---------------------------------------------------------------------------
-
-function acquireLease(leaseName, backendExe) {
-  const data = expectInstSuccess(
-    [
-      'lease',
-      'acquire',
-      '--repo',
-      REPO_ROOT,
-      '--manifest',
-      MANIFEST_REL,
-      '--name',
-      leaseName,
-      '--var',
-      `backend_exe=${backendExe}`,
-      '--json',
-    ],
-    '租约申请',
-  )
-  assert(typeof data?.leaseId === 'string' && data.leaseId !== '', '租约申请结果缺少 leaseId')
-  assert(typeof data?.dirs?.data === 'string' && data.dirs.data !== '', '租约申请结果缺少 dirs.data')
-  assert(Number.isInteger(data?.ports?.web), '租约申请结果缺少 ports.web')
-  return data
-}
-
-function releaseLease(leaseName) {
-  const data = expectInstSuccess(['lease', 'release', leaseName, '--json'], '租约释放')
-  assert(typeof data?.leaseId === 'string', '租约释放结果缺少 leaseId')
-  return data
-}
-
-function startInstance(leaseName, backendExe) {
-  const data = expectInstSuccess(
-    [
-      'up',
-      '--repo',
-      REPO_ROOT,
-      '--manifest',
-      MANIFEST_REL,
-      '--name',
-      leaseName,
-      '--var',
-      `backend_exe=${backendExe}`,
-      '--json',
-    ],
-    '实例启动',
-    { timeoutMs: INST_UP_TIMEOUT_MS },
-  )
-  assert(data?.state === 'running', `实例启动后 state 应为 running，实际 ${String(data?.state)}`)
-  assert(Number.isInteger(data?.ports?.web), '实例启动结果缺少 ports.web')
-  const processes = Array.isArray(data.processes) ? data.processes : []
-  const devWeb = processes.find((item) => item?.name === 'dev-web')
-  assert(devWeb !== undefined, '实例启动结果缺少 dev-web 进程记录')
-  assert(devWeb.ready === true, 'dev-web 进程未就绪')
-  assert(devWeb.running === true, 'dev-web 进程未运行')
-  return data
-}
-
-function stopInstance(leaseName) {
-  const run = runInst(['down', leaseName, '--json'], '实例停止', {
-    allowFailure: true,
-    timeoutMs: INST_DOWN_TIMEOUT_MS,
-  })
-  const data = run.payload?.data
-  const report = data?.protectReport
-  assert(
-    run.status === 0,
-    `实例停止失败（退出码 ${run.status ?? 'null'}）：${compactOutput(run.stderr || run.stdout)}`,
-  )
-  assert(run.payload?.ok === true, `实例停止未返回 ok: true：${compactOutput(run.stdout || run.stderr)}`)
-  assert(isPlainObject(report), '实例停止结果缺少 protectReport')
-  assert(report.clean === true, `实例停止后 protectReport.clean 不为 true：${compactOutput(JSON.stringify(report))}`)
-  return {
-    clean: report.clean,
-    gitChanged: report.git?.changed === true,
-    directoryCount: Array.isArray(report.directories) ? report.directories.length : 0,
-  }
-}
-
-function assertLeaseAbsent(leaseName, leaseId) {
-  const data = expectInstSuccess(['ls', '--json'], '租约列表查询')
-  const leases = Array.isArray(data) ? data : []
-  const stillActive = leases.some(
-    (lease) => String(lease?.leaseId || '') === leaseId || String(lease?.name || '') === leaseName,
-  )
-  assert(!stillActive, `本次租约仍残留在活跃列表中：${leaseName}（${leaseId}）`)
-  return { activeLeases: leases.length }
-}
 
 function generateManagedFixtures(dataDir) {
   const preset = runTestdata(
@@ -643,11 +477,14 @@ function generateManagedFixtures(dataDir) {
   }
 }
 
-async function waitForDevEndpoint(port, expectedDataDir) {
+async function waitForDevEndpoint(port, expectedDataDir, harness) {
   const endpointUrl = `http://127.0.0.1:${port}/__folders_dev_endpoint`
-  return pollUntil(
+  return waitForCondition(
     'dev-web 开发桥接端点',
     async () => {
+      if (harness.exited()) {
+        throw new Error(`dev-web-harness 提前退出：\n${harness.stderr() || harness.stdout()}`)
+      }
       let response
       try {
         response = await fetch(endpointUrl, {
@@ -655,7 +492,7 @@ async function waitForDevEndpoint(port, expectedDataDir) {
           signal: AbortSignal.timeout(DEV_ENDPOINT_REQUEST_TIMEOUT_MS),
         })
       } catch {
-        return undefined
+        return null
       }
       if (response.status !== 200) {
         throw new Error(`开发桥接端点状态码应为 200，实际 ${response.status}`)
@@ -672,10 +509,10 @@ async function waitForDevEndpoint(port, expectedDataDir) {
       assert(url.startsWith('ws://127.0.0.1:'), `开发桥接端点 url 不是本机 WebSocket 地址：${url || '(空)'}`)
       assert(token !== '', '开发桥接端点 token 为空')
       assert(dataDir !== '', '开发桥接端点 dataDir 为空')
-      assert(samePath(dataDir, expectedDataDir), `开发桥接端点 dataDir 与租约目录不一致：${dataDir} ≠ ${expectedDataDir}`)
+      assert(samePath(dataDir, expectedDataDir), `开发桥接端点 dataDir 与隔离目录不一致：${dataDir} ≠ ${expectedDataDir}`)
       return { url, token, dataDir, endpointUrl, cacheControl }
     },
-    DEV_ENDPOINT_TIMEOUT_MS,
+    { timeoutMs: DEV_ENDPOINT_TIMEOUT_MS, intervalMs: 250 },
   )
 }
 
@@ -692,7 +529,7 @@ function assertFixtureCounts(doc, presetCounts, injectCounts) {
     `分类分组总数 ${groupTotal} 与主题计数 ${presetCounts.groups + injectCounts.groups} 不一致`,
   )
   assert(
-    containerTotal === presetCounts.containers + 0,
+    containerTotal === presetCounts.containers,
     `分类容器总数 ${containerTotal} 与主题计数 ${presetCounts.containers} 不一致`,
   )
   assert(
@@ -757,84 +594,68 @@ async function verifySidecarRpc(endpoint, fixtures) {
   }
 }
 
-async function runManagedScenario(backendExe) {
-  const leaseName = `verify-testdata-${process.pid}-${Date.now().toString(36)}`
-  let lease = null
-  let running = false
-  try {
-    lease = acquireLease(leaseName, backendExe)
-    recordCheck('lease-acquire', { leaseId: lease.leaseId, leaseName })
+async function runManagedScenario(session, backendExe) {
+  const fixtures = generateManagedFixtures(session.dataDir)
+  recordCheck('generate-fixtures', {
+    dataVersion: fixtures.expected.dataVersion,
+    presetTopics: fixtures.presetCounts,
+    injectCounts: fixtures.injectCounts,
+  })
 
-    const fixtures = generateManagedFixtures(lease.dirs.data)
-    recordCheck('generate-fixtures', {
-      dataVersion: fixtures.expected.dataVersion,
-      presetTopics: fixtures.presetCounts,
-      injectCounts: fixtures.injectCounts,
-    })
+  const webPort = session.trackPort(await reserveLoopbackPort())
+  const harness = session.spawn(
+    'dev-web-harness',
+    process.execPath,
+    [
+      HARNESS_SCRIPT,
+      '--web-port',
+      String(webPort),
+      '--data-dir',
+      session.dataDir,
+      '--temp-dir',
+      session.tempDir,
+      '--backend-exe',
+      backendExe,
+      '--vite-cache-dir',
+      path.join(session.tempDir, 'vite-cache'),
+    ],
+    {
+      cwd: REPO_ROOT,
+      env: session.isolatedEnv(),
+    },
+  )
 
-    const up = startInstance(leaseName, backendExe)
-    running = true
-    assert(up.leaseId === lease.leaseId, `up 复用的租约与申请不一致：${up.leaseId} ≠ ${lease.leaseId}`)
-    recordCheck('instance-up', { leaseId: up.leaseId, webPort: up.ports.web })
+  const endpoint = await waitForDevEndpoint(webPort, session.dataDir, harness)
+  const wsPort = Number(new URL(endpoint.url).port)
+  if (Number.isInteger(wsPort) && wsPort > 0) session.trackPort(wsPort)
+  recordCheck('dev-endpoint', {
+    url: endpoint.url,
+    dataDir: endpoint.dataDir,
+    cacheControl: endpoint.cacheControl,
+  })
 
-    const endpoint = await waitForDevEndpoint(up.ports.web, lease.dirs.data)
-    recordCheck('dev-endpoint', {
-      url: endpoint.url,
-      dataDir: endpoint.dataDir,
-      cacheControl: endpoint.cacheControl,
-    })
+  await verifySidecarRpc(endpoint, fixtures)
 
-    await verifySidecarRpc(endpoint, fixtures)
-
-    const protect = stopInstance(leaseName)
-    running = false
-    recordCheck('protect-clean', protect)
-
-    const released = releaseLease(leaseName)
-    assert(released.leaseId === lease.leaseId, '租约释放返回的 leaseId 与申请不一致')
-    lease = null
-    recordCheck('lease-release', { leaseId: released.leaseId })
-
-    const remaining = assertLeaseAbsent(leaseName, released.leaseId)
-    recordCheck('lease-list', remaining)
-  } finally {
-    if (lease) {
-      if (running) {
-        try {
-          stopInstance(leaseName)
-        } catch (error) {
-          warn(`清理时停止实例失败：${errorText(error)}`)
-        }
-      }
-      try {
-        releaseLease(leaseName)
-      } catch (error) {
-        warn(`清理时释放租约失败：${errorText(error)}`)
-      }
-    }
-  }
+  await session.stopAll()
+  await session.assertTrackedPortsClosed()
+  recordCheck('ports-closed', { webPort, wsPort })
 }
 
 // ---------------------------------------------------------------------------
 // 场景 B：冻结异常样本反证与 clean 安全回收
 // ---------------------------------------------------------------------------
 
-function sidecarEnvironment(dataDir, token) {
-  return {
-    ...process.env,
-    FW_APP_SESSION_TOKEN: token,
-    FW_APP_DATA_DIR: dataDir,
-  }
-}
-
-function runRejectedSidecar(backendExe, dataDir, label, patterns, watchedFiles) {
+function runRejectedSidecar(session, backendExe, dataDir, label, patterns, watchedFiles) {
   const before = new Map(
     watchedFiles.map((fileName) => [fileName, fs.readFileSync(path.join(dataDir, fileName))]),
   )
   const token = crypto.randomBytes(32).toString('hex')
-  const result = spawnSync(backendExe, [], {
+  const result = spawnSync(backendExe, ['-data-dir', dataDir, '-token', token, '-port', '0'], {
     cwd: REPO_ROOT,
-    env: sidecarEnvironment(dataDir, token),
+    env: session.isolatedEnv({
+      FW_APP_SESSION_TOKEN: token,
+      FW_APP_DATA_DIR: dataDir,
+    }),
     encoding: 'utf8',
     windowsHide: true,
     timeout: SIDECAR_EXIT_TIMEOUT_MS,
@@ -855,8 +676,8 @@ function runRejectedSidecar(backendExe, dataDir, label, patterns, watchedFiles) 
   return { status: result.status, errorLine: compactOutput(stderr, 300) }
 }
 
-function runLegacyScenario(backendExe, tempRoot) {
-  const outDir = path.join(tempRoot, 'legacy')
+function runLegacyScenario(session, backendExe) {
+  const outDir = path.join(session.tempDir, 'legacy')
   const generated = runTestdata(
     ['generate', '--out', outDir, '--topics', 'corrupt-and-legacy', '--json'],
     'corrupt-and-legacy 生成',
@@ -871,6 +692,7 @@ function runLegacyScenario(backendExe, tempRoot) {
   })
 
   const future = runRejectedSidecar(
+    session,
     backendExe,
     path.join(outDir, 'future-version'),
     'future-version',
@@ -880,6 +702,7 @@ function runLegacyScenario(backendExe, tempRoot) {
   recordCheck('future-version-rejected', future)
 
   const corruptData = runRejectedSidecar(
+    session,
     backendExe,
     path.join(outDir, 'corrupt-data'),
     'corrupt-data',
@@ -889,6 +712,7 @@ function runLegacyScenario(backendExe, tempRoot) {
   recordCheck('corrupt-data-rejected', corruptData)
 
   const corruptMigrations = runRejectedSidecar(
+    session,
     backendExe,
     path.join(outDir, 'corrupt-migrations'),
     'corrupt-migrations',
@@ -897,14 +721,14 @@ function runLegacyScenario(backendExe, tempRoot) {
   )
   recordCheck('corrupt-migrations-rejected', corruptMigrations)
 
-  const plainDir = path.join(tempRoot, 'plain-dir')
+  const plainDir = path.join(session.tempDir, 'plain-dir')
   const keepPath = path.join(plainDir, 'keep.txt')
   fs.mkdirSync(plainDir, { recursive: true })
   fs.writeFileSync(keepPath, 'keep')
   const rejectedClean = runProcess(
     process.execPath,
     [TESTDATA_CLI, 'clean', '--out', plainDir, '--json'],
-    { timeoutMs: 120000 },
+    { timeoutMs: 120_000 },
   )
   assert(rejectedClean.status === 1, `非生成器目录 clean 应以 1 退出，实际 ${rejectedClean.status ?? 'null'}`)
   const rejectedPayload = parseJsonOutput(rejectedClean.stderr, '非生成器目录 clean 错误输出')
@@ -921,28 +745,18 @@ function runLegacyScenario(backendExe, tempRoot) {
 }
 
 // ---------------------------------------------------------------------------
-// 源码零污染与入口
+// 入口
 // ---------------------------------------------------------------------------
-
-function readGitStatus() {
-  const result = runProcess('git', ['status', '--porcelain=v1', '--untracked-files=all'], { timeoutMs: 30000 })
-  if (result.status !== 0) {
-    throw new Error(`git status 失败（退出码 ${result.status ?? 'null'}）：${compactOutput(result.stderr)}`)
-  }
-  return String(result.stdout || '')
-}
 
 async function main() {
   const startedAt = Date.now()
-  let tempRoot = ''
-  const beforeStatus = readGitStatus()
+  const session = createSession('folders-verify-testdata', { repoRoot: REPO_ROOT })
+  let keepOnFailure = false
 
   try {
-    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'eucli-verify-testdata-'))
-    log(`临时目录：${tempRoot}`)
-
+    log(`隔离会话：${session.id}`)
     const exeName = IS_WINDOWS ? 'folders-backend.exe' : 'folders-backend'
-    const backendExe = path.join(tempRoot, exeName)
+    const backendExe = path.join(session.tempDir, exeName)
     log('现场编译最新 backend-go 侧车到临时目录…')
     const build = spawnSync('go', ['-C', 'backend-go', 'build', '-o', backendExe, '.'], {
       cwd: REPO_ROOT,
@@ -956,26 +770,21 @@ async function main() {
     assert(fs.existsSync(backendExe) && fs.statSync(backendExe).size > 0, `go build 未产出有效侧车：${backendExe}`)
     recordCheck('backend-build', { backendExe })
 
-    await runManagedScenario(backendExe)
-    runLegacyScenario(backendExe, tempRoot)
+    await runManagedScenario(session, backendExe)
+    runLegacyScenario(session, backendExe)
 
-    const afterStatus = readGitStatus()
-    assert(
-      afterStatus === beforeStatus,
-      `源码工作区 git status 前后不一致：\n变更前：\n${compactOutput(beforeStatus)}\n变更后：\n${compactOutput(afterStatus)}`,
-    )
-    recordCheck('git-status-unchanged', { entries: beforeStatus === '' ? 0 : beforeStatus.split('\n').length })
+    session.assertSentinelClean('verify-testdata')
+    session.assertWorkspaceClean('verify-testdata')
+    recordCheck('workspace-and-sentinel-clean', { sessionId: session.id })
 
     log(`PASS：verify-testdata 全部 ${checks.length} 项检查通过（总耗时 ${Date.now() - startedAt}ms）`)
     return 0
   } catch (error) {
+    keepOnFailure = true
     warn(`失败：${errorText(error)}`)
     return 1
   } finally {
-    if (tempRoot) {
-      fs.rmSync(tempRoot, { recursive: true, force: true })
-      log(`已清理临时目录：${tempRoot}`)
-    }
+    await session.close({ keepDir: keepOnFailure, verifyPorts: false })
   }
 }
 

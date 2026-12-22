@@ -1,9 +1,9 @@
-// Deterministic, loopback-only web fixture. Its lifetime and port belong to the test lease.
+// Deterministic, loopback-only web fixture. Its lifetime and port belong to the isolated session.
 import http from 'node:http'
 import process from 'node:process'
 
 const port = Number(process.argv[2])
-if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error('需要租约分配的网页测试端口')
+if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error('需要隔离会话分配的网页测试端口')
 const titles = new Map([['/one', '网页甲 &amp; 收藏'], ['/two', '网页乙'], ['/partial', '图标待补'], ['/form', '表单原名'], ['/cli', 'CLI 页面']])
 const icons = new Map([['/tab.svg', '#237e55'], ['/avatar.svg', '#d66b27'], ['/app.svg', '#436991']])
 const pending = new Map()

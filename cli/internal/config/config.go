@@ -10,8 +10,15 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	control "fast-window-folders-control"
+)
+
+const (
+	EnvConfigPath = "FOLDERS_CLI_CONFIG"
+	EnvPort       = "FOLDERS_CLI_PORT"
+	EnvKey        = "FOLDERS_CLI_KEY"
 )
 
 type Connection struct {
@@ -22,6 +29,9 @@ type Connection struct {
 func Path(override string) (string, error) {
 	if override != "" {
 		return filepath.Abs(override)
+	}
+	if envPath := strings.TrimSpace(os.Getenv(EnvConfigPath)); envPath != "" {
+		return filepath.Abs(envPath)
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -54,6 +64,25 @@ func Load(path string) (Connection, error) {
 		}
 	}
 	return *saved, nil
+}
+
+// ApplyEnv applies environment overrides (lower priority than CLI flags, higher than config file).
+func (c *Connection) ApplyEnv(lookupEnv func(string) (string, bool)) error {
+	if rawPort, ok := lookupEnv(EnvPort); ok && strings.TrimSpace(rawPort) != "" {
+		port, err := strconv.Atoi(strings.TrimSpace(rawPort))
+		if err != nil || port < 1 || port > 65535 {
+			return fmt.Errorf("%s 必须是 1–65535 之间的整数", EnvPort)
+		}
+		c.Port = port
+	}
+	if rawKey, ok := lookupEnv(EnvKey); ok && strings.TrimSpace(rawKey) != "" {
+		key := strings.TrimSpace(rawKey)
+		if err := control.ValidateKey(key); err != nil {
+			return fmt.Errorf("%s: %w", EnvKey, err)
+		}
+		c.Key = key
+	}
+	return nil
 }
 
 // Apply consumes only connection flags and never persists a temporary override.

@@ -25,12 +25,13 @@ pnpm run apps:version:check  # 校验版本号一致性
 | --- | --- |
 | `node scripts/run-eucli-actions.mjs --list` | 查看全部可用动作名 |
 | `node scripts/run-eucli-actions.mjs verify-static` | 静态门禁：TS/ESLint/Go Lint/Clippy + 密钥扫描 + 版本一致性 |
-| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（构建脚本、前端、布局分组、Go、CLI 与联测、Rust、属性、工具自测） |
+| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（构建脚本、前端、布局分组、Go、CLI 与联测、Rust、属性、工具与自隔离公共层单测） |
+| `node scripts/run-eucli-actions.mjs verify-instances` | 实机全链路验收：双实例自隔离、测试数据真机 RPC、轻量界面与属性探索、静默桌面实机 |
 | `node scripts/run-eucli-actions.mjs package` | 正式编译并装配 Windows 商店基础成品包（zip） |
 | `node scripts/run-eucli-actions.mjs ci-status` | 查看最近 5 次云端 CI 运行状态（`gh run list --limit 5`） |
 | `node scripts/run-eucli-actions.mjs ci-watch` | 每 30 秒轮询跟踪云端 CI 直到结束并透传退出码（`gh run watch --interval 30 --exit-status`） |
 | `eucli-run run folders verify-fast` | 本地快速闭环：静态检查 + 属性单测 + CLI 联调 + 轻量界面验收 |
-| `eucli-run run folders verify-all` | 本地整仓全量验收：静态 + 全部单测 + 界面快检 + 测试数据真机 + 桌面静默实机 |
+| `eucli-run run folders verify-all` | 全量闭环：静态 + 全部单测 + 实机全链路验收（`verify-instances`） |
 | `eucli-run run folders testdata-list` | 查看测试数据生成器预设与主题清单 |
 
 底层 `atom-*` 原子只做一件事、可独立直调；上层 `verify-*` 仅按动作名引用并自由叠层串行编排，真实动作与契约以 `eucli-run.json` 为准。各工具的参数、用法与细节见对应说明（父只指路，子讲细节）：
@@ -43,8 +44,7 @@ pnpm run apps:version:check  # 校验版本号一致性
 
 仓库通过 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 GitHub Actions `windows-latest` 上运行薄外壳云端验证（直接调用 `node scripts/run-eucli-actions.mjs`）：
 
-- **云端自动执行**：`verify-static`（静态检查、密钥扫描、版本校验）→ `verify-unit`（全量单测、布局分组、CLI 联测与属性测试）→ `package`（Windows 正式编译、元数据核验与成品 zip 打包，并上传 14 天构建产物 `folders-windows`）。
-- **暂留本地边界**：依赖 `eucli-inst` 租约的界面与静默实机验收（`verify-ui-fast`、`atom-inst-testdata`、`atom-desktop-silent`）暂维持本地执行，不强塞进云端 CI。
+- **云端全链路自动执行**：`verify-static`（静态检查、密钥扫描、版本校验）→ `verify-unit`（全量单测、布局分组、CLI 联测、属性测试与自隔离公共层单测）→ `package`（Windows 正式编译、元数据核验与成品 zip 打包）→ `verify-instances`（零外部依赖自隔离双实例自检、测试数据真机 RPC、无头原生 CDP 轻量界面与属性探索、静默桌面实机验收）→ 上传 14 天构建产物 `folders-windows`。
 
 推荐日常协作流程：
 

@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 
-// Each browser step is self-contained: playwright-cli evaluates it in its page driver.
+// Each browser step runs through the native CDP page driver.
 async function enableAndCreateGroup(page, { port, fixture, group }) {
   const button = name => page.getByRole('button', { name, exact: true })
   const dialog = page.getByRole('dialog')
@@ -85,14 +85,17 @@ async function verifyRestoredAndDisable(page, { group, name, containerName, port
   await dialog.waitFor({ state: 'hidden' })
 }
 
-function leaseCLI(repo, tempDir, port, fixture) {
+function sessionCLI(repo, tempDir, port, fixture, cliEnv) {
   const exe = path.join(tempDir, process.platform === 'win32' ? 'folders-cli.exe' : 'folders-cli')
-  const opts = { cwd: repo, encoding: 'utf8', windowsHide: true, timeout: 60_000 }
-  const build = spawnSync('go', ['-C', 'cli', 'build', '-o', exe, './cmd/folders-cli'], opts)
+  const buildOpts = { cwd: repo, encoding: 'utf8', windowsHide: true, timeout: 60_000 }
+  const build = spawnSync('go', ['-C', 'cli', 'build', '-o', exe, './cmd/folders-cli'], buildOpts)
   if (build.status !== 0) throw new Error(`CLI 编译失败：${build.error ?? build.stderr}`)
   return (args, code = 0) => {
-    const result = spawnSync(exe, ['--json', '--config', path.join(tempDir, 'test-connection.json'),
-      '--key-file', '-', '--port', port, ...args], { ...opts, input: fixture })
+    const result = spawnSync(
+      exe,
+      ['--json', '--config', path.join(tempDir, 'test-connection.json'), '--key-file', '-', '--port', String(port), ...args],
+      { ...buildOpts, env: cliEnv ?? process.env, input: fixture },
+    )
     if (result.status !== code) throw new Error(`CLI ${args[0]} ${args[1] ?? ''} 退出码 ${result.status}，预期 ${code}`)
     const reply = JSON.parse(code ? result.stderr : result.stdout)
     if (reply.ok !== (code === 0)) throw new Error(`CLI 回执与退出码 ${code} 不符`)
@@ -100,12 +103,12 @@ function leaseCLI(repo, tempDir, port, fixture) {
   }
 }
 
-export function verifyExternalGroups({ driver, repo, tempDir, port, website, steps, reload }) {
+export async function verifyExternalGroups({ driver, repo, tempDir, port, website, steps, reload, cliEnv }) {
   const fixture = randomUUID()
   const group = '混合收藏-联调'
   const name = '联调网址-01'
-  const cli = leaseCLI(repo, tempDir, port, fixture)
-  driver.step(enableAndCreateGroup, { port, fixture, group })
+  const cli = sessionCLI(repo, tempDir, port, fixture, cliEnv)
+  await driver.step(enableAndCreateGroup, { port: String(port), fixture, group })
   cli(['health'])
   steps.push('external-settings-enabled', 'all-group-created')
   const groups = cli(['group', 'list', '--category', 'all']).data
@@ -113,14 +116,14 @@ export function verifyExternalGroups({ driver, repo, tempDir, port, website, ste
   if (!created) throw new Error('CLI 未读到界面创建的全部分组')
   const item = cli(['item', 'add', '--category', 'url', '--group', 'default', '--name', name, '--url', website + '/cli'])
   cli(['all-view', 'add', '--source', 'url', '--id', item.id, '--group', created.id])
-  driver.step(verifyLiveIconAndSelection, { group, name })
+  await driver.step(verifyLiveIconAndSelection, { group, name })
   const refs = cli(['all-view', 'list']).data.filter(x => x.sourceItemId === item.id)
   if (refs.length !== 2 || new Set(refs.map(x => x.groupId)).size !== 2) throw new Error('按组选图覆盖了其他分组')
   const containerName = '联调夹-01'
   cli(['container', 'add', '-c', 'all', '-g', group, '-n', containerName])
   steps.push('cli-live-refresh', 'all-selection-isolated', 'all-container-created')
-  reload()
-  driver.step(verifyRestoredAndDisable, { group, name, containerName, port })
+  await reload()
+  await driver.step(verifyRestoredAndDisable, { group, name, containerName, port: String(port) })
   cli(['health'], 3)
   steps.push('all-group-restored', 'external-settings-disabled')
 }

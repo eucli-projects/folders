@@ -59,4 +59,4 @@ eucli-run run folders verify-unit
 
 封装统一由仓库内置的零依赖动作执行器 `scripts/run-eucli-actions.mjs` 驱动：只按动作名从 `eucli-run.json` 取值并串行执行，支持封装嵌套调用、以调用栈阻止循环引用，任一动作失败立即透传退出码；与 GitHub Actions Windows 云端 CI 共享同一套执行语义。
 
-<!-- edm-dep: eucli-run.json @ 94e08c9e5b4d -->
+<!-- edm-dep: eucli-run.json @ 5b70a54888fb -->

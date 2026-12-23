@@ -203,7 +203,7 @@ function EmptyState(props: { category: ViewCategoryDefinition; phase: Phase; sea
         </Box>
         <Typography variant="h2">{props.search ? `未找到匹配的${props.category.label}` : props.category.emptyTitle}</Typography>
         <Typography color="text.secondary">{props.search ? '换个关键词试试，或者添加新的收藏项目。' : props.category.emptyDescription}</Typography>
-        {!props.category.aggregate ? <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={props.onAdd} disabled={props.phase !== 'ready'}>添加{props.category.singularLabel}</Button> : null}
+        <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={props.onAdd} disabled={props.phase !== 'ready'}>{props.category.addLabel}</Button>
       </Stack>
     </Paper>
   )

@@ -93,7 +93,7 @@ func TestCallAndOutput(t *testing.T) {
 	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
 		t.Fatal("temporary flags were persisted")
 	}
-	for _, args := range [][]string{{"item", "remove", "--id", "x", "--category", "url"}, {"item", "open"}, {"item", "add", "--category", "all", "--group", "default", "--url", "x"}, {"item", "search", "q", "--query", "q"}, {"group", "add", "--category", "all", "--name", "a", "--name", "b"}, {"health", "--host", "example.com"}} {
+	for _, args := range [][]string{{"item", "remove", "--id", "x", "--category", "url"}, {"item", "open"}, {"item", "add", "--category", "all", "--group", "default", "--path", `E:\MissingType`}, {"item", "search", "q", "--query", "q"}, {"group", "add", "--category", "all", "--name", "a", "--name", "b"}, {"health", "--host", "example.com"}} {
 		failure = invoke(t, usageError, "", append(base, args...)...)
 		if !json.Valid([]byte(failure)) || strings.Contains(failure, key) {
 			t.Fatal(failure)
@@ -128,8 +128,8 @@ func TestShortFlagsTerminatorForceAndHumanOutput(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&a)
 			seenMoveVersion = a["expected-version"]
 			_ = json.NewEncoder(w).Encode(control.Reply{OK: true, Operation: "item/move", Category: "url", ID: "it1,it2", Version: "nextver12345678", Data: map[string]any{"status": "saved", "count": 2}})
-		case "/api/v1/all-view/copy-group":
-			_ = json.NewEncoder(w).Encode(control.Reply{OK: true, Operation: "all-view/copy-group", Category: "all", ID: "g-all", Version: "nextver12345678", Data: map[string]any{
+		case "/api/v1/group/copy":
+			_ = json.NewEncoder(w).Encode(control.Reply{OK: true, Operation: "group/copy", Category: "all", ID: "g-all", Version: "nextver12345678", Data: map[string]any{
 				"group": map[string]any{"id": "g-all", "name": "资源"}, "createdGroup": true, "containersCreated": 1, "containersReused": 0, "itemsAdded": 3, "itemsSkipped": 0,
 			}})
 		default:
@@ -142,7 +142,7 @@ func TestShortFlagsTerminatorForceAndHumanOutput(t *testing.T) {
 
 	// guide <topic> --help works instead of returning unknown command.
 	guideHelp := invoke(t, success, "", "guide", "group", "--help")
-	if !strings.Contains(guideHelp, "all-view copy-group") {
+	if !strings.Contains(guideHelp, "group copy") {
 		t.Fatalf("unexpected guide help: %s", guideHelp)
 	}
 	// item search --help mentions positional keyword.
@@ -180,10 +180,10 @@ func TestShortFlagsTerminatorForceAndHumanOutput(t *testing.T) {
 	if strings.Contains(errOut, "  ：") || !strings.Contains(errOut, "不能同时指定 --force 和 --expected-version") {
 		t.Fatalf("unexpected error output: %s", errOut)
 	}
-	// all-view copy-group human summary.
-	cgOut := invoke(t, success, "", append(base, "all-view", "copy-group", "-s", "url", "--source-group", "资源")...)
+	// group copy human summary.
+	cgOut := invoke(t, success, "", append(base, "group", "copy", "-s", "url", "--source-group", "资源", "-c", "all")...)
 	if !strings.Contains(cgOut, "目标分组：资源 (g-all) [新建]") || !strings.Contains(cgOut, "收纳夹：新建 1") {
-		t.Fatalf("bad copy-group output: %s", cgOut)
+		t.Fatalf("bad group copy output: %s", cgOut)
 	}
 }
 

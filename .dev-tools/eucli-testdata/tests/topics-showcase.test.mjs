@@ -58,13 +58,19 @@ function assertWallpaper(wallpaper, outDir, label) {
 
 function verifyShowcaseDoc(doc, outDir) {
   assert.deepEqual(doc.categoryOrder, [...VIEW_CATEGORY_ORDER])
-  assert.deepEqual(doc.categories.map((category) => category.id), [...CONCRETE_CATEGORY_IDS])
+  assert.deepEqual(doc.categories.map((category) => category.id), [...VIEW_CATEGORY_ORDER])
+  assert.equal(doc.allView, undefined)
   assert.equal(typeof doc.updatedAt, 'string')
   assert.ok(doc.uiState && doc.uiState.groupIdByCategory, 'uiState 缺失')
   const iconCounts = new Map()
 
   for (const category of doc.categories) {
-    assert.ok(category.groups.length >= 2, `${category.id} 分组不足`)
+    if (category.id === 'all') {
+      assert.ok(category.groups.length >= 1, 'all 分组不足')
+      assert.ok(category.items.length >= 5, 'all 条目不足')
+    } else {
+      assert.ok(category.groups.length >= 2, `${category.id} 分组不足`)
+    }
     const groupIds = new Set(category.groups.map((group) => group.id))
     assert.ok(groupIds.has('default'), `${category.id} 缺少默认分组`)
     for (const group of category.groups) {
@@ -73,7 +79,9 @@ function verifyShowcaseDoc(doc, outDir) {
     }
 
     const containerIds = new Set(category.containers.map((container) => container.id))
-    assert.ok(category.containers.length > 0, `${category.id} 缺少桌面容器`)
+    if (category.id !== 'all') {
+      assert.ok(category.containers.length > 0, `${category.id} 缺少桌面容器`)
+    }
     const containerCoordinates = new Set()
     for (const container of category.containers) {
       assert.match(container.id, SAFE_ID_PATTERN)
@@ -95,8 +103,12 @@ function verifyShowcaseDoc(doc, outDir) {
       itemIds.add(item.id)
       assert.ok(item.name.trim().length > 0)
       assert.ok(groupIds.has(item.groupId), `${item.id} 引用了不存在的分组`)
-      assert.equal(item.target.kind, category.id, `${item.id} 的 target.kind 不匹配分类`)
-      if (category.id === 'url') {
+      if (category.id === 'all') {
+        assert.ok(CONCRETE_CATEGORY_IDS.includes(item.target.kind), `${item.id} 的 target.kind 非法`)
+      } else {
+        assert.equal(item.target.kind, category.id, `${item.id} 的 target.kind 不匹配分类`)
+      }
+      if (item.target.kind === 'url') {
         assert.match(item.target.url, /^https?:\/\//u)
         assert.doesNotMatch(item.target.url, /^https?:\/\/[^/]*[A-Za-z]:/u)
       } else {
@@ -137,19 +149,6 @@ function verifyShowcaseDoc(doc, outDir) {
     iconCounts.set(category.id, iconCount)
   }
 
-  assertWallpaper(doc.allView.desktop.wallpaper, outDir, 'all 壁纸')
-  const refKeys = new Set()
-  for (const ref of doc.allView.items) {
-    assert.ok(CONCRETE_CATEGORY_IDS.includes(ref.categoryId))
-    const category = doc.categories.find((entry) => entry.id === ref.categoryId)
-    assert.ok(category.items.some((item) => item.id === ref.itemId), `聚合视图引用缺失：${ref.categoryId}#${ref.itemId}`)
-    assert.ok(Number.isInteger(ref.pageOrder) && ref.pageOrder >= 0)
-    assertLayout(ref.layout, `聚合视图条目 ${ref.itemId} 的 layout`)
-    const key = `${ref.categoryId}:${ref.itemId}`
-    assert.ok(!refKeys.has(key), `聚合视图引用重复：${key}`)
-    refKeys.add(key)
-  }
-
   const iconDir = path.join(outDir, 'assets', 'icons')
   const iconFiles = fs.readdirSync(iconDir).sort()
   assert.ok(iconFiles.length > 0)
@@ -185,7 +184,6 @@ test('showcase 产出完整演示数据且全部字段满足真实契约', (t) =
     icons: summary.icons,
     wallpaperAssets: 2,
     wallpaperPresets: 4 * 2,
-    allViewItems: doc.allView.items.length,
   })
 
   const meta = readJson(path.join(outDir, '_meta.json'))
@@ -207,7 +205,7 @@ test('showcase 追加批次互不冲突，同批次重试幂等', (t) => {
   const afterAppend = readJson(path.join(outDir, 'data.json'))
   verifyShowcaseDoc(afterAppend, outDir)
 
-  for (const categoryId of CONCRETE_CATEGORY_IDS) {
+  for (const categoryId of VIEW_CATEGORY_ORDER) {
     const category = afterAppend.categories.find((entry) => entry.id === categoryId)
     const itemIds = category.items.map((item) => item.id)
     assert.equal(new Set(itemIds).size, itemIds.length, `${categoryId} 条目 ID 冲突`)
@@ -215,7 +213,7 @@ test('showcase 追加批次互不冲突，同批次重试幂等', (t) => {
     assert.ok(itemIds.some((id) => id.includes('b002')))
     assert.equal(category.desktop.wallpaper.presets.length, 4)
   }
-  assert.equal(afterAppend.allView.items.length, 10)
+  assert.equal(afterAppend.categories.find((entry) => entry.id === 'all').items.length, 10)
   assert.equal(fs.readdirSync(path.join(outDir, 'assets', 'wallpapers')).length, 4)
 
   // 模拟批次 2 数据已落盘但清单未提交的失败重试：再跑同一批次必须逐字节幂等。

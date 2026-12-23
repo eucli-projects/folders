@@ -29,6 +29,7 @@ var shortFlags = map[string]string{
 	"-g": "group",
 	"-i": "id",
 	"-n": "name",
+	"-t": "type",
 	"-u": "url",
 	"-p": "path",
 	"-q": "query",

@@ -130,41 +130,8 @@ func resolveItemIDs(ws categoryWorkspace, groupID, raw string) ([]string, error)
 	return ids, nil
 }
 
-func allViewWorkspaces(doc collectionsDoc, includeAll bool) ([]categoryWorkspace, error) {
-	ordered := orderedCategoryWorkspaces(doc)
-	if !includeAll {
-		return ordered, nil
-	}
-	allWs, err := buildAllCategoryWorkspace(doc)
-	if err != nil {
-		return nil, err
-	}
-	byID := map[string]categoryWorkspace{"all": allWs}
-	for _, ws := range ordered {
-		byID[ws.ID] = ws
-	}
-	out := make([]categoryWorkspace, 0, len(doc.CategoryOrder))
-	for _, id := range doc.CategoryOrder {
-		if ws, ok := byID[id]; ok {
-			out = append(out, ws)
-		}
-	}
-	return out, nil
-}
-
 func locateItemAcrossCategories(doc collectionsDoc, raw string) (categoryWorkspace, collectionItem, error) {
-	if strings.HasPrefix(strings.TrimSpace(raw), "all-") {
-		ws, err := buildAllCategoryWorkspace(doc)
-		if err != nil {
-			return categoryWorkspace{}, collectionItem{}, err
-		}
-		item, err := resolveItem(ws, "", raw)
-		return ws, item, err
-	}
-	workspaces, err := allViewWorkspaces(doc, true)
-	if err != nil {
-		return categoryWorkspace{}, collectionItem{}, err
-	}
+	workspaces := orderedCategoryWorkspaces(doc)
 	type hit struct {
 		ws   categoryWorkspace
 		item collectionItem
@@ -190,10 +157,7 @@ func locateItemAcrossCategories(doc collectionsDoc, raw string) (categoryWorkspa
 }
 
 func locateContainerAcrossCategories(doc collectionsDoc, raw, rawGroup string) (categoryWorkspace, desktopContainer, error) {
-	workspaces, err := allViewWorkspaces(doc, true)
-	if err != nil {
-		return categoryWorkspace{}, desktopContainer{}, err
-	}
+	workspaces := orderedCategoryWorkspaces(doc)
 	type hit struct {
 		ws        categoryWorkspace
 		container desktopContainer

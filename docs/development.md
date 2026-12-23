@@ -67,6 +67,6 @@ node scripts/run-eucli-actions.mjs ci-watch   # 每 30 秒轮询等待结束（g
 gh pr create --base main --head feat/your-feature
 ```
 
-<!-- edm-dep: package.json @ 397768611882 -->
+<!-- edm-dep: package.json @ fc37fc2e36ac -->
 <!-- edm-dep: fw-app.json @ a56e931afa64 -->
 <!-- edm-dep: eucli-run.json @ 5b70a54888fb -->

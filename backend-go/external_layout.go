@@ -154,10 +154,7 @@ func queryLayoutByID(doc collectionsDoc, a control.Args) (layoutEntryView, error
 		}
 		return layoutEntryFromTarget(ws, target), nil
 	}
-	workspaces, err := allViewWorkspaces(doc, true)
-	if err != nil {
-		return layoutEntryView{}, err
-	}
+	workspaces := orderedCategoryWorkspaces(doc)
 	var hits []layoutEntryView
 	for _, ws := range workspaces {
 		groupID, containerID, desktopOnly, scopeErr := resolveOptionalLayoutScope(ws, a["group"], a["container"])
@@ -183,7 +180,7 @@ func queryLayoutByID(doc collectionsDoc, a control.Args) (layoutEntryView, error
 }
 
 func queryLayoutList(doc collectionsDoc, a control.Args) (layoutListView, error) {
-	workspaces, groupID, err := resolveListWorkspaces(doc, a["category"], a["group"], true)
+	workspaces, groupID, err := resolveListWorkspaces(doc, a["category"], a["group"])
 	if err != nil {
 		return layoutListView{}, err
 	}
@@ -339,7 +336,7 @@ func (svc *service) externalLayoutSet(ws categoryWorkspace, a control.Args) (mut
 		})
 	}
 	var totalStats surfaceApplyStats
-	view, err := svc.updateViewWorkspace(ws.ID, func(work *categoryWorkspace) error {
+	view, err := svc.updateWorkspace(ws.ID, func(work *categoryWorkspace) error {
 		totalStats = surfaceApplyStats{}
 		for _, surface := range surfaceOrder {
 			stats, err := applySurfacePlacements(work, surface, opsBySurface[surface], conflictPolicy, false)
@@ -392,7 +389,7 @@ func (svc *service) externalLayoutSwap(ws categoryWorkspace, a control.Args) (mu
 		return mutationResult{}, fmt.Errorf("只能交换同一分组桌面或同一收纳夹内的两个图标")
 	}
 	now, nowStr := time.Now().UnixMilli(), nowText()
-	view, err := svc.updateViewWorkspace(ws.ID, func(work *categoryWorkspace) error {
+	view, err := svc.updateWorkspace(ws.ID, func(work *categoryWorkspace) error {
 		setTargetLayoutAndOrder(work, targetA, cloneLayoutPtr(targetB.layout), targetB.pageOrder, true, now, nowStr)
 		setTargetLayoutAndOrder(work, targetB, cloneLayoutPtr(targetA.layout), targetA.pageOrder, true, now, nowStr)
 		return nil

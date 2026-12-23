@@ -228,7 +228,7 @@ func writeCopyGroupSummary(b *strings.Builder, group, row map[string]any) {
 	if created, _ := row["createdGroup"].(bool); created {
 		state = "新建"
 	}
-	fmt.Fprintf(b, "\n目标分组：%v (%v) [%s]  收纳夹：新建 %v / 复用 %v  收藏引用：新增 %v / 跳过 %v",
+	fmt.Fprintf(b, "\n目标分组：%v (%v) [%s]  收纳夹：新建 %v / 复用 %v  收藏：新增 %v / 跳过 %v",
 		group["name"], group["id"], state,
 		row["containersCreated"], row["containersReused"],
 		row["itemsAdded"], row["itemsSkipped"])
@@ -271,9 +271,6 @@ func formatItemRow(row, target map[string]any) string {
 	}
 	if coord := formatCoordField(layoutVal); coord != "" {
 		fields = append(fields, "坐标:"+coord)
-	}
-	if srcID := textField(row, "sourceItemId"); srcID != "" {
-		fields = append(fields, "来源:"+textField(row, "sourceCategoryId")+"/"+srcID)
 	}
 	dest := target["path"]
 	if dest == nil || fmt.Sprint(dest) == "" {

@@ -213,3 +213,57 @@ func TestHistoryRequiresPreviewAndRespectsCustomFields(t *testing.T) {
 		t.Fatal(updated)
 	}
 }
+
+func TestMetadataWorksForAllCategoryURLItems(t *testing.T) {
+	site := metadataFixture(t, nil, nil)
+	svc := metadataService(t)
+
+	// Adding a URL item directly in "all" auto-fetches title and icon.
+	if _, err := metadataCall(svc, "collections.items.add", map[string]any{
+		"categoryId": "all",
+		"item":       collectionItem{ID: "all-web-1", Name: "", GroupID: defaultGroupID, Target: urlTarget(site.URL + "/doc")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitMetadata(t, svc)
+	allView, err := svc.readWorkspaceView("all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := itemByID(allView, "all-web-1")
+	if item == nil || item.Name != "示例文章 /doc" || item.Icon == nil || !strings.HasPrefix(item.Icon.AssetID, "icons/") {
+		t.Fatalf("expected auto metadata completion in all category, got %+v", item)
+	}
+
+	// Manual preview & start for a custom-named URL item in "all".
+	if _, err := metadataCall(svc, "collections.items.add", map[string]any{
+		"categoryId": "all",
+		"item":       collectionItem{ID: "all-web-2", Name: "手动名", GroupID: defaultGroupID, Target: urlTarget(site.URL + "/next"), Icon: &desktopIcon{Kind: "color", Color: "#8FA99B"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := metadataCall(svc, "collections.metadata.preview", metadataRequest{CategoryID: "all", ID: "all-web-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans := raw.([]metadataPlan)
+	if len(plans) != 1 || plans[0].ID != "all-web-2" {
+		t.Fatalf("unexpected all-category metadata preview: %+v", plans)
+	}
+	if _, err := metadataCall(svc, "collections.metadata.start", metadataRequest{
+		CategoryID: "all",
+		ID:         plans[0].ID,
+		Selection:  []metadataSelection{{ID: plans[0].ID, Version: plans[0].Version, Fields: metadataFields{Title: true}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitMetadata(t, svc)
+	allView, err = svc.readWorkspaceView("all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	item2 := itemByID(allView, "all-web-2")
+	if item2 == nil || item2.Name != "示例文章 /next" || item2.Icon == nil || item2.Icon.Kind != "color" {
+		t.Fatalf("expected manual metadata refresh in all category, got %+v", item2)
+	}
+}

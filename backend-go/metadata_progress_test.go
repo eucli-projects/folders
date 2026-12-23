@@ -15,8 +15,8 @@ func TestReportRetainsFinishedURLsUntilAcknowledged(t *testing.T) {
 	q.record(metadataStatus{ID: "one", State: "done"})
 	stale := q.report()
 	q.beginReport(false, start.Add(250*time.Millisecond))
-	q.record(metadataStatus{ID: "two", State: "pending"})
-	q.cancel["two"] = context.CancelFunc(func() {})
+	q.record(metadataStatus{CategoryID: "url", ID: "two", State: "pending"})
+	q.cancel[metadataItemKey("url", "two")] = context.CancelFunc(func() {})
 	current := q.report()
 	if len(current.Rows) != 2 || current.Rows[0].State != "done" || current.Rows[1].State != "pending" {
 		t.Fatal(current)
@@ -24,8 +24,8 @@ func TestReportRetainsFinishedURLsUntilAcknowledged(t *testing.T) {
 	if q.acknowledge(current.Revision) {
 		t.Fatal("cleared active batch")
 	}
-	delete(q.cancel, "two")
-	q.record(metadataStatus{ID: "two", State: "partial"})
+	delete(q.cancel, metadataItemKey("url", "two"))
+	q.record(metadataStatus{CategoryID: "url", ID: "two", State: "partial"})
 	if q.acknowledge(stale.Revision) || len(q.report().Rows) != 2 {
 		t.Fatal("stale toast cleared a new result")
 	}
@@ -81,8 +81,8 @@ func TestCancelLastItemNotifiesProgressReader(t *testing.T) {
 	changed := make(chan struct{}, 1)
 	svc.changes.subscribers.Store(changed, struct{}{})
 	defer svc.changes.subscribers.Delete(changed)
-	svc.metadata.record(metadataStatus{ID: "cancel", State: "pending"})
-	svc.forgetMetadata("cancel")
+	svc.metadata.record(metadataStatus{CategoryID: "url", ID: "cancel", State: "pending"})
+	svc.forgetMetadata("url", "cancel")
 	select {
 	case <-changed:
 	default:

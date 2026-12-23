@@ -18,11 +18,16 @@ func allViewContainersMigration() dataMigration {
 			if err != nil {
 				return err
 			}
-			doc, err := decodeVersionedCollectionsDoc(payload, 10)
+			doc, err := decodeVersionedLegacyDoc(payload, 10)
 			if err != nil {
 				return err
 			}
-			return svc.writeCollections(doc)
+			normalized, err := normalizeLegacyCollectionsDocWithOrder(doc, doc.CategoryOrder, 11)
+			if err != nil {
+				return err
+			}
+			normalized.UpdatedAt = nowText()
+			return writeJSON(filepath.Join(svc.dataDir, dataFile), normalized)
 		},
 	}
 }

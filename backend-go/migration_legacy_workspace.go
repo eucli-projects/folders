@@ -48,7 +48,7 @@ func (svc *service) migrateLegacyWorkspaceToCategories(fromVersion int) error {
 	if err != nil {
 		return err
 	}
-	normalized, err := normalizeV5CollectionsDoc(legacy)
+	normalized, err := normalizeLegacyV5CollectionsDoc(legacy)
 	if err != nil {
 		return err
 	}
@@ -62,52 +62,52 @@ func (svc *service) migrateLegacyWorkspaceToCategories(fromVersion int) error {
 	})
 }
 
-func decodeLegacyFlatWorkspace(payload []byte, fromVersion int) (collectionsDoc, error) {
+func decodeLegacyFlatWorkspace(payload []byte, fromVersion int) (legacyCollectionsDocV11, error) {
 	if strings.TrimSpace(string(payload)) == "" {
-		return collectionsDoc{}, errors.New("legacy folders data file is empty")
+		return legacyCollectionsDocV11{}, errors.New("legacy folders data file is empty")
 	}
 	var input legacyCollectionsDocInput
 	if err := json.Unmarshal(payload, &input); err != nil {
-		return collectionsDoc{}, fmt.Errorf("parse legacy folders data failed: %w", err)
+		return legacyCollectionsDocV11{}, fmt.Errorf("parse legacy folders data failed: %w", err)
 	}
 	if input.Categories != nil {
-		return collectionsDoc{}, errors.New("legacy folders migration expected flat workspace data, got category workspace data")
+		return legacyCollectionsDocV11{}, errors.New("legacy folders migration expected flat workspace data, got category workspace data")
 	}
 	if input.SchemaVersion == nil {
-		return collectionsDoc{}, errors.New("legacy folders data schemaVersion is required")
+		return legacyCollectionsDocV11{}, errors.New("legacy folders data schemaVersion is required")
 	}
 	if *input.SchemaVersion != dataSchemaVersion {
-		return collectionsDoc{}, fmt.Errorf("legacy folders data schemaVersion %d is not supported; expected %d", *input.SchemaVersion, dataSchemaVersion)
+		return legacyCollectionsDocV11{}, fmt.Errorf("legacy folders data schemaVersion %d is not supported; expected %d", *input.SchemaVersion, dataSchemaVersion)
 	}
 	if fromVersion <= 0 || fromVersion >= 5 {
-		return collectionsDoc{}, fmt.Errorf("legacy folders migration source version %d is invalid", fromVersion)
+		return legacyCollectionsDocV11{}, fmt.Errorf("legacy folders migration source version %d is invalid", fromVersion)
 	}
 	if input.DataVersion != nil && *input.DataVersion != fromVersion {
-		return collectionsDoc{}, fmt.Errorf("legacy folders dataVersion %d does not match migration source version %d", *input.DataVersion, fromVersion)
+		return legacyCollectionsDocV11{}, fmt.Errorf("legacy folders dataVersion %d does not match migration source version %d", *input.DataVersion, fromVersion)
 	}
 	if input.Groups == nil {
-		return collectionsDoc{}, errors.New("legacy folders data groups is required")
+		return legacyCollectionsDocV11{}, errors.New("legacy folders data groups is required")
 	}
 	if input.Items == nil {
-		return collectionsDoc{}, errors.New("legacy folders data items is required")
+		return legacyCollectionsDocV11{}, errors.New("legacy folders data items is required")
 	}
 	if input.Containers == nil {
-		return collectionsDoc{}, errors.New("legacy folders data containers is required")
+		return legacyCollectionsDocV11{}, errors.New("legacy folders data containers is required")
 	}
 	if input.Desktop == nil {
-		return collectionsDoc{}, errors.New("legacy folders data desktop is required")
+		return legacyCollectionsDocV11{}, errors.New("legacy folders data desktop is required")
 	}
 
 	desktop, err := decodeLegacyDesktopState(*input.Desktop)
 	if err != nil {
-		return collectionsDoc{}, err
+		return legacyCollectionsDocV11{}, err
 	}
-	workspace := categoryWorkspace{ID: defaultCategoryID, Groups: *input.Groups, Items: legacyItemsAsFolderItems(*input.Items), Containers: *input.Containers, Desktop: desktop}
+	workspace := categoryWorkspace{ID: "folder", Groups: *input.Groups, Items: legacyItemsAsFolderItems(*input.Items), Containers: *input.Containers, Desktop: desktop}
 	updatedAt := ""
 	if input.UpdatedAt != nil {
 		updatedAt = *input.UpdatedAt
 	}
-	return collectionsDoc{SchemaVersion: dataSchemaVersion, DataVersion: 5, ActiveCategoryID: defaultCategoryID, Categories: []categoryWorkspace{workspace, defaultCategoryWorkspace("url"), defaultCategoryWorkspace("file")}, UpdatedAt: updatedAt}, nil
+	return legacyCollectionsDocV11{SchemaVersion: dataSchemaVersion, DataVersion: 5, ActiveCategoryID: "folder", Categories: []categoryWorkspace{workspace, defaultCategoryWorkspace("url"), defaultCategoryWorkspace("file")}, UpdatedAt: updatedAt}, nil
 }
 
 func (svc *service) migrateCategoryOrder() error {
@@ -119,7 +119,7 @@ func (svc *service) migrateCategoryOrder() error {
 	if err != nil {
 		return err
 	}
-	normalized, err := normalizeCollectionsDocWithOrder(doc, defaultCategoryOrder(), 6)
+	normalized, err := normalizeLegacyCollectionsDocWithOrder(doc, legacyConcreteCategoryOrder(), 6)
 	if err != nil {
 		return err
 	}
@@ -143,11 +143,11 @@ func (svc *service) migrateAllView() error {
 	if err != nil {
 		return err
 	}
-	categoryOrder, err := normalizeConcreteCategoryOrder(doc.CategoryOrder)
+	categoryOrder, err := normalizeLegacyConcreteCategoryOrder(doc.CategoryOrder)
 	if err != nil {
 		return err
 	}
-	normalized, err := normalizeCollectionsDocWithOrder(doc, categoryOrder, 7)
+	normalized, err := normalizeLegacyCollectionsDocWithOrder(doc, categoryOrder, 7)
 	if err != nil {
 		return err
 	}
@@ -164,12 +164,12 @@ func (svc *service) migrateViewCategoryOrder() error {
 	if err != nil {
 		return err
 	}
-	concreteOrder, err := normalizeConcreteCategoryOrder(doc.CategoryOrder)
+	concreteOrder, err := normalizeLegacyConcreteCategoryOrder(doc.CategoryOrder)
 	if err != nil {
 		return err
 	}
 	viewOrder := append([]string{"all"}, concreteOrder...)
-	normalized, err := normalizeCollectionsDocWithOrder(doc, viewOrder, 8)
+	normalized, err := normalizeLegacyCollectionsDocWithOrder(doc, viewOrder, 8)
 	if err != nil {
 		return err
 	}
@@ -186,8 +186,8 @@ func (svc *service) migrateUIState() error {
 	if err != nil {
 		return err
 	}
-	doc.UIState = defaultUIState(doc.Categories)
-	normalized, err := normalizeCollectionsDocWithOrder(doc, doc.CategoryOrder, 9)
+	doc.UIState = defaultLegacyUIState(doc.Categories, doc.AllView.Groups)
+	normalized, err := normalizeLegacyCollectionsDocWithOrder(doc, doc.CategoryOrder, 9)
 	if err != nil {
 		return err
 	}
@@ -195,179 +195,163 @@ func (svc *service) migrateUIState() error {
 	return writeJSON(filepath.Join(svc.dataDir, dataFile), normalized)
 }
 
-func decodeV5CollectionsDoc(payload []byte) (collectionsDoc, error) {
+func decodeV5CollectionsDoc(payload []byte) (legacyCollectionsDocV11, error) {
 	if strings.TrimSpace(string(payload)) == "" {
-		return collectionsDoc{}, errors.New("folders data file is empty")
+		return legacyCollectionsDocV11{}, errors.New("folders data file is empty")
 	}
 	var input legacyCollectionsDocInput
 	if err := json.Unmarshal(payload, &input); err != nil {
-		return collectionsDoc{}, fmt.Errorf("parse folders data failed: %w", err)
+		return legacyCollectionsDocV11{}, fmt.Errorf("parse folders data failed: %w", err)
 	}
 	if input.SchemaVersion == nil {
-		return collectionsDoc{}, errors.New("folders data schemaVersion is required")
+		return legacyCollectionsDocV11{}, errors.New("folders data schemaVersion is required")
 	}
 	if *input.SchemaVersion != dataSchemaVersion {
-		return collectionsDoc{}, fmt.Errorf("folders data schemaVersion %d is not supported; expected %d", *input.SchemaVersion, dataSchemaVersion)
+		return legacyCollectionsDocV11{}, fmt.Errorf("folders data schemaVersion %d is not supported; expected %d", *input.SchemaVersion, dataSchemaVersion)
 	}
 	if input.DataVersion == nil || *input.DataVersion != 5 {
-		return collectionsDoc{}, errors.New("folders dataVersion 5 is required for category order migration")
+		return legacyCollectionsDocV11{}, errors.New("folders dataVersion 5 is required for category order migration")
 	}
 	if input.ActiveCategoryID == nil {
-		return collectionsDoc{}, errors.New("folders data activeCategoryId is required")
+		return legacyCollectionsDocV11{}, errors.New("folders data activeCategoryId is required")
 	}
 	if input.Categories == nil {
-		return collectionsDoc{}, errors.New("folders data categories is required")
+		return legacyCollectionsDocV11{}, errors.New("folders data categories is required")
 	}
-	categories := make([]categoryWorkspace, 0, len(*input.Categories))
-	for index, raw := range *input.Categories {
-		workspace, err := decodeCategoryWorkspace(raw)
-		if err != nil {
-			return collectionsDoc{}, fmt.Errorf("categories[%d]: %w", index, err)
-		}
-		categories = append(categories, workspace)
+	categories, err := decodeLegacyCategories(*input.Categories)
+	if err != nil {
+		return legacyCollectionsDocV11{}, err
 	}
 	updatedAt := ""
 	if input.UpdatedAt != nil {
 		updatedAt = *input.UpdatedAt
 	}
-	return collectionsDoc{SchemaVersion: dataSchemaVersion, DataVersion: 6, ActiveCategoryID: *input.ActiveCategoryID, CategoryOrder: defaultCategoryOrder(), Categories: categories, UpdatedAt: updatedAt}, nil
+	return legacyCollectionsDocV11{SchemaVersion: dataSchemaVersion, DataVersion: 6, ActiveCategoryID: *input.ActiveCategoryID, CategoryOrder: legacyConcreteCategoryOrder(), Categories: categories, UpdatedAt: updatedAt}, nil
 }
 
-func decodeV6CollectionsDoc(payload []byte) (collectionsDoc, error) {
+func decodeV6CollectionsDoc(payload []byte) (legacyCollectionsDocV11, error) {
 	if strings.TrimSpace(string(payload)) == "" {
-		return collectionsDoc{}, errors.New("folders data file is empty")
+		return legacyCollectionsDocV11{}, errors.New("folders data file is empty")
 	}
 	var input legacyCollectionsDocInput
 	if err := json.Unmarshal(payload, &input); err != nil {
-		return collectionsDoc{}, fmt.Errorf("parse folders data failed: %w", err)
+		return legacyCollectionsDocV11{}, fmt.Errorf("parse folders data failed: %w", err)
 	}
 	if input.SchemaVersion == nil {
-		return collectionsDoc{}, errors.New("folders data schemaVersion is required")
+		return legacyCollectionsDocV11{}, errors.New("folders data schemaVersion is required")
 	}
 	if *input.SchemaVersion != dataSchemaVersion {
-		return collectionsDoc{}, fmt.Errorf("folders data schemaVersion %d is not supported; expected %d", *input.SchemaVersion, dataSchemaVersion)
+		return legacyCollectionsDocV11{}, fmt.Errorf("folders data schemaVersion %d is not supported; expected %d", *input.SchemaVersion, dataSchemaVersion)
 	}
 	if input.DataVersion == nil || *input.DataVersion != 6 {
-		return collectionsDoc{}, errors.New("folders dataVersion 6 is required for all view migration")
+		return legacyCollectionsDocV11{}, errors.New("folders dataVersion 6 is required for all view migration")
 	}
 	if input.ActiveCategoryID == nil {
-		return collectionsDoc{}, errors.New("folders data activeCategoryId is required")
+		return legacyCollectionsDocV11{}, errors.New("folders data activeCategoryId is required")
 	}
 	if input.CategoryOrder == nil {
-		return collectionsDoc{}, errors.New("folders data categoryOrder is required")
+		return legacyCollectionsDocV11{}, errors.New("folders data categoryOrder is required")
 	}
 	if input.Categories == nil {
-		return collectionsDoc{}, errors.New("folders data categories is required")
+		return legacyCollectionsDocV11{}, errors.New("folders data categories is required")
 	}
-	categories := make([]categoryWorkspace, 0, len(*input.Categories))
-	for index, raw := range *input.Categories {
-		workspace, err := decodeCategoryWorkspace(raw)
-		if err != nil {
-			return collectionsDoc{}, fmt.Errorf("categories[%d]: %w", index, err)
-		}
-		categories = append(categories, workspace)
+	categories, err := decodeLegacyCategories(*input.Categories)
+	if err != nil {
+		return legacyCollectionsDocV11{}, err
 	}
 	updatedAt := ""
 	if input.UpdatedAt != nil {
 		updatedAt = *input.UpdatedAt
 	}
-	return collectionsDoc{SchemaVersion: dataSchemaVersion, DataVersion: dataVersion, ActiveCategoryID: *input.ActiveCategoryID, CategoryOrder: *input.CategoryOrder, Categories: categories, AllView: defaultAllCategoryView(), UpdatedAt: updatedAt}, nil
+	return legacyCollectionsDocV11{SchemaVersion: dataSchemaVersion, DataVersion: 7, ActiveCategoryID: *input.ActiveCategoryID, CategoryOrder: *input.CategoryOrder, Categories: categories, AllView: defaultLegacyAllCategoryView(), UpdatedAt: updatedAt}, nil
 }
 
-func decodeV7CollectionsDoc(payload []byte) (collectionsDoc, error) {
+func decodeV7CollectionsDoc(payload []byte) (legacyCollectionsDocV11, error) {
 	if strings.TrimSpace(string(payload)) == "" {
-		return collectionsDoc{}, errors.New("folders data file is empty")
+		return legacyCollectionsDocV11{}, errors.New("folders data file is empty")
 	}
-	var input collectionsDocInput
+	var input legacyCollectionsDocV11Input
 	if err := json.Unmarshal(payload, &input); err != nil {
-		return collectionsDoc{}, fmt.Errorf("parse folders data failed: %w", err)
+		return legacyCollectionsDocV11{}, fmt.Errorf("parse folders data failed: %w", err)
 	}
 	if input.SchemaVersion == nil {
-		return collectionsDoc{}, errors.New("folders data schemaVersion is required")
+		return legacyCollectionsDocV11{}, errors.New("folders data schemaVersion is required")
 	}
 	if *input.SchemaVersion != dataSchemaVersion {
-		return collectionsDoc{}, fmt.Errorf("folders data schemaVersion %d is not supported; expected %d", *input.SchemaVersion, dataSchemaVersion)
+		return legacyCollectionsDocV11{}, fmt.Errorf("folders data schemaVersion %d is not supported; expected %d", *input.SchemaVersion, dataSchemaVersion)
 	}
 	if input.DataVersion == nil || *input.DataVersion != 7 {
-		return collectionsDoc{}, errors.New("folders dataVersion 7 is required for view category order migration")
+		return legacyCollectionsDocV11{}, errors.New("folders dataVersion 7 is required for view category order migration")
 	}
 	if input.ActiveCategoryID == nil {
-		return collectionsDoc{}, errors.New("folders data activeCategoryId is required")
+		return legacyCollectionsDocV11{}, errors.New("folders data activeCategoryId is required")
 	}
 	if input.CategoryOrder == nil {
-		return collectionsDoc{}, errors.New("folders data categoryOrder is required")
+		return legacyCollectionsDocV11{}, errors.New("folders data categoryOrder is required")
 	}
 	if input.Categories == nil {
-		return collectionsDoc{}, errors.New("folders data categories is required")
+		return legacyCollectionsDocV11{}, errors.New("folders data categories is required")
 	}
 	if input.AllView == nil {
-		return collectionsDoc{}, errors.New("folders data allView is required")
+		return legacyCollectionsDocV11{}, errors.New("folders data allView is required")
 	}
-	categories := make([]categoryWorkspace, 0, len(*input.Categories))
-	for index, raw := range *input.Categories {
-		workspace, err := decodeCategoryWorkspace(raw)
-		if err != nil {
-			return collectionsDoc{}, fmt.Errorf("categories[%d]: %w", index, err)
-		}
-		categories = append(categories, workspace)
+	categories, err := decodeLegacyCategories(*input.Categories)
+	if err != nil {
+		return legacyCollectionsDocV11{}, err
 	}
 	allView, err := decodeAllCategoryView(*input.AllView, *input.DataVersion)
 	if err != nil {
-		return collectionsDoc{}, err
+		return legacyCollectionsDocV11{}, err
 	}
 	updatedAt := ""
 	if input.UpdatedAt != nil {
 		updatedAt = *input.UpdatedAt
 	}
-	return collectionsDoc{SchemaVersion: dataSchemaVersion, DataVersion: 7, ActiveCategoryID: *input.ActiveCategoryID, CategoryOrder: *input.CategoryOrder, Categories: categories, AllView: allView, UpdatedAt: updatedAt}, nil
+	return legacyCollectionsDocV11{SchemaVersion: dataSchemaVersion, DataVersion: 7, ActiveCategoryID: *input.ActiveCategoryID, CategoryOrder: *input.CategoryOrder, Categories: categories, AllView: allView, UpdatedAt: updatedAt}, nil
 }
 
-func decodeV8CollectionsDoc(payload []byte) (collectionsDoc, error) {
+func decodeV8CollectionsDoc(payload []byte) (legacyCollectionsDocV11, error) {
 	if strings.TrimSpace(string(payload)) == "" {
-		return collectionsDoc{}, errors.New("folders data file is empty")
+		return legacyCollectionsDocV11{}, errors.New("folders data file is empty")
 	}
-	var input collectionsDocInput
+	var input legacyCollectionsDocV11Input
 	if err := json.Unmarshal(payload, &input); err != nil {
-		return collectionsDoc{}, fmt.Errorf("parse folders data failed: %w", err)
+		return legacyCollectionsDocV11{}, fmt.Errorf("parse folders data failed: %w", err)
 	}
 	if input.SchemaVersion == nil {
-		return collectionsDoc{}, errors.New("folders data schemaVersion is required")
+		return legacyCollectionsDocV11{}, errors.New("folders data schemaVersion is required")
 	}
 	if *input.SchemaVersion != dataSchemaVersion {
-		return collectionsDoc{}, fmt.Errorf("folders data schemaVersion %d is not supported; expected %d", *input.SchemaVersion, dataSchemaVersion)
+		return legacyCollectionsDocV11{}, fmt.Errorf("folders data schemaVersion %d is not supported; expected %d", *input.SchemaVersion, dataSchemaVersion)
 	}
 	if input.DataVersion == nil || *input.DataVersion != 8 {
-		return collectionsDoc{}, errors.New("folders dataVersion 8 is required for ui state migration")
+		return legacyCollectionsDocV11{}, errors.New("folders dataVersion 8 is required for ui state migration")
 	}
 	if input.ActiveCategoryID == nil {
-		return collectionsDoc{}, errors.New("folders data activeCategoryId is required")
+		return legacyCollectionsDocV11{}, errors.New("folders data activeCategoryId is required")
 	}
 	if input.CategoryOrder == nil {
-		return collectionsDoc{}, errors.New("folders data categoryOrder is required")
+		return legacyCollectionsDocV11{}, errors.New("folders data categoryOrder is required")
 	}
 	if input.Categories == nil {
-		return collectionsDoc{}, errors.New("folders data categories is required")
+		return legacyCollectionsDocV11{}, errors.New("folders data categories is required")
 	}
 	if input.AllView == nil {
-		return collectionsDoc{}, errors.New("folders data allView is required")
+		return legacyCollectionsDocV11{}, errors.New("folders data allView is required")
 	}
-	categories := make([]categoryWorkspace, 0, len(*input.Categories))
-	for index, raw := range *input.Categories {
-		workspace, err := decodeCategoryWorkspace(raw)
-		if err != nil {
-			return collectionsDoc{}, fmt.Errorf("categories[%d]: %w", index, err)
-		}
-		categories = append(categories, workspace)
+	categories, err := decodeLegacyCategories(*input.Categories)
+	if err != nil {
+		return legacyCollectionsDocV11{}, err
 	}
 	allView, err := decodeAllCategoryView(*input.AllView, *input.DataVersion)
 	if err != nil {
-		return collectionsDoc{}, err
+		return legacyCollectionsDocV11{}, err
 	}
 	updatedAt := ""
 	if input.UpdatedAt != nil {
 		updatedAt = *input.UpdatedAt
 	}
-	return collectionsDoc{SchemaVersion: dataSchemaVersion, DataVersion: 8, ActiveCategoryID: *input.ActiveCategoryID, CategoryOrder: *input.CategoryOrder, Categories: categories, AllView: allView, UIState: foldersUIState{}, UpdatedAt: updatedAt}, nil
+	return legacyCollectionsDocV11{SchemaVersion: dataSchemaVersion, DataVersion: 8, ActiveCategoryID: *input.ActiveCategoryID, CategoryOrder: *input.CategoryOrder, Categories: categories, AllView: allView, UIState: foldersUIState{}, UpdatedAt: updatedAt}, nil
 }
 
 type collectionsDocV5JSON struct {

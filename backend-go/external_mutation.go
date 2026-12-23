@@ -23,8 +23,8 @@ func (svc *service) externalMutation(doc collectionsDoc, path string, a control.
 		view, err := svc.saveCategoryOrder(order)
 		return mutationResult{Data: view.CategoryOrder}, err
 	}
-	if path == "all-view/copy-group" {
-		return svc.externalCopyGroupToAll(doc, a)
+	if path == "group/copy" {
+		return svc.externalGroupCopy(doc, a)
 	}
 	if path == "layout/import" {
 		return svc.externalLayoutApplySnapshot(doc, a, false)
@@ -32,11 +32,7 @@ func (svc *service) externalMutation(doc collectionsDoc, path string, a control.
 	if path == "layout/restore" {
 		return svc.externalLayoutApplySnapshot(doc, a, true)
 	}
-	category := a["category"]
-	if strings.HasPrefix(path, "all-view/") {
-		category = "all"
-	}
-	ws, err := externalWorkspace(doc, category)
+	ws, err := externalWorkspace(doc, a["category"])
 	if err != nil {
 		return mutationResult{}, err
 	}
@@ -49,14 +45,8 @@ func (svc *service) externalMutation(doc collectionsDoc, path string, a control.
 		return svc.externalGroupMutation(ws, path, a)
 	case strings.HasPrefix(path, "container/"):
 		return svc.externalContainerMutation(ws, path, a)
-	case path == "all-view/add":
-		return svc.externalAllViewAdd(doc, ws, a)
-	case path == "all-view/move":
-		return svc.externalItemMove(ws, a)
-	case path == "all-view/copy":
-		return svc.externalItemCopy(ws, a)
-	case path == "all-view/remove":
-		return svc.externalItemRemove(ws, a)
+	case path == "item/import":
+		return svc.externalItemImport(doc, ws, a)
 	default:
 		return svc.externalItemMutation(ws, path, a)
 	}
@@ -162,12 +152,13 @@ func (svc *service) externalItemAdd(ws categoryWorkspace, a control.Args) (mutat
 			return mutationResult{}, err
 		}
 	}
+	targetKind := resolveExternalAddTargetKind(ws.ID, a)
 	item := collectionItem{
 		ID:          uniqueCollectionItemID(ws.Items, time.Now().UnixMilli()),
 		Name:        a["name"],
 		GroupID:     groupID,
 		ContainerID: containerID,
-		Target:      collectionTarget{Kind: ws.ID, Path: a["path"], URL: a["url"]},
+		Target:      collectionTarget{Kind: targetKind, Path: a["path"], URL: a["url"]},
 	}
 	if explicitCoord != nil {
 		if containerID != "" {
@@ -184,6 +175,16 @@ func (svc *service) externalItemAdd(ws categoryWorkspace, a control.Args) (mutat
 	return mutationResult{added.ID, enrichViewItem(view, added)}, nil
 }
 
+func resolveExternalAddTargetKind(categoryID string, a control.Args) string {
+	if explicit := normalizeTargetKind(a["type"]); explicit != "" {
+		return explicit
+	}
+	if categoryID == "all" && a["url"] != "" {
+		return "url"
+	}
+	return categoryID
+}
+
 func (svc *service) externalItemUpdate(ws categoryWorkspace, a control.Args) (mutationResult, error) {
 	item, err := resolveItem(ws, "", a["id"])
 	if err != nil {
@@ -192,11 +193,8 @@ func (svc *service) externalItemUpdate(ws categoryWorkspace, a control.Args) (mu
 	if name, ok := a["name"]; ok {
 		item.Name = name
 	}
-	if p, ok := a["path"]; ok {
-		item.Target.Path = p
-	}
-	if u, ok := a["url"]; ok {
-		item.Target.URL = u
+	if err := applyExternalItemTargetUpdate(&item, a); err != nil {
+		return mutationResult{}, err
 	}
 	item.UpdatedAtMS = 0
 	item.UpdatedAt = ""
@@ -205,6 +203,38 @@ func (svc *service) externalItemUpdate(ws categoryWorkspace, a control.Args) (mu
 		return mutationResult{}, err
 	}
 	return mutationResult{ID: item.ID, Data: map[string]string{"status": "saved"}}, nil
+}
+
+func applyExternalItemTargetUpdate(item *collectionItem, a control.Args) error {
+	nextType := normalizeTargetKind(a["type"])
+	p, hasPath := a["path"]
+	u, hasURL := a["url"]
+	if hasURL {
+		item.Target = collectionTarget{Kind: "url", URL: u}
+		return nil
+	}
+	if hasPath {
+		kind := nextType
+		if kind == "" {
+			if item.Target.Kind == "folder" || item.Target.Kind == "file" {
+				kind = item.Target.Kind
+			} else {
+				return fmt.Errorf("将网址收藏改为路径时请同时指定 --type folder 或 --type file")
+			}
+		}
+		item.Target = collectionTarget{Kind: kind, Path: p}
+		return nil
+	}
+	if nextType != "" && nextType != item.Target.Kind {
+		if nextType == "url" {
+			return fmt.Errorf("切换类型为 url 时请同时指定 --url")
+		}
+		if item.Target.Kind == "url" {
+			return fmt.Errorf("将网址切换为 %s 时请同时指定 --path", nextType)
+		}
+		item.Target.Kind = nextType
+	}
+	return nil
 }
 
 func (svc *service) externalItemRemove(ws categoryWorkspace, a control.Args) (mutationResult, error) {
@@ -222,17 +252,24 @@ func (svc *service) externalItemRemove(ws categoryWorkspace, a control.Args) (mu
 	for _, id := range ids {
 		removeSet[id] = true
 	}
-	_, err = svc.updateViewWorkspace(ws.ID, func(work *categoryWorkspace) error {
-		work.Items = slices.DeleteFunc(work.Items, func(item collectionItem) bool { return removeSet[item.ID] })
+	removedURLIDs := []string{}
+	_, err = svc.updateWorkspace(ws.ID, func(work *categoryWorkspace) error {
+		work.Items = slices.DeleteFunc(work.Items, func(item collectionItem) bool {
+			if !removeSet[item.ID] {
+				return false
+			}
+			if item.Target.Kind == "url" {
+				removedURLIDs = append(removedURLIDs, item.ID)
+			}
+			return true
+		})
 		return nil
 	})
 	if err != nil {
 		return mutationResult{}, err
 	}
-	if ws.ID == "url" {
-		for _, id := range ids {
-			svc.forgetMetadata(id)
-		}
+	for _, id := range removedURLIDs {
+		svc.forgetMetadata(ws.ID, id)
 	}
 	return batchResult(ids, nil), nil
 }
@@ -264,7 +301,7 @@ func (svc *service) externalItemMove(ws categoryWorkspace, a control.Args) (muta
 	keepLayout := parseOptionalKeepLayout(a, false)
 	policy := firstNonEmpty(strings.TrimSpace(a["on-conflict"]), "error")
 	nextIDs := make([]string, 0, len(ids))
-	_, err = svc.updateViewWorkspace(ws.ID, func(work *categoryWorkspace) error {
+	_, err = svc.updateWorkspace(ws.ID, func(work *categoryWorkspace) error {
 		return applyExternalItemMove(work, ids, groupID, containerID, keepLayout, explicitCoord, policy, &nextIDs)
 	})
 	if err != nil {
@@ -316,11 +353,7 @@ func applyExternalItemMove(work *categoryWorkspace, ids []string, groupID, conta
 				work.Items[i].Layout = cloneLayoutPtr(planned[id])
 			}
 			work.Items[i].UpdatedAtMS, work.Items[i].UpdatedAt = now, nowStr
-			nextID := id
-			if work.ID == "all" {
-				nextID = allViewItemID(allViewItemReference{CategoryID: work.Items[i].SourceCategoryID, ItemID: work.Items[i].SourceItemID, GroupID: groupID})
-			}
-			*nextIDs = append(*nextIDs, nextID)
+			*nextIDs = append(*nextIDs, id)
 			break
 		}
 	}
@@ -426,7 +459,7 @@ func (svc *service) externalItemCopy(ws categoryWorkspace, a control.Args) (muta
 	keepLayout := parseOptionalKeepLayout(a, false)
 	policy := firstNonEmpty(strings.TrimSpace(a["on-conflict"]), "error")
 	startCount := len(ws.Items)
-	view, err := svc.updateViewWorkspace(ws.ID, func(work *categoryWorkspace) error {
+	view, err := svc.updateWorkspace(ws.ID, func(work *categoryWorkspace) error {
 		return applyExternalItemCopy(work, ids, groupID, containerID, keepLayout, explicitCoord, policy)
 	})
 	if err != nil {
@@ -524,14 +557,14 @@ func (svc *service) externalItemReorder(ws categoryWorkspace, a control.Args) (m
 	return mutationResult{ID: groupID, Data: map[string]any{"status": "saved", "count": len(order), "order": order}}, nil
 }
 
-func (svc *service) externalAllViewAdd(doc collectionsDoc, allWs categoryWorkspace, a control.Args) (mutationResult, error) {
-	groupID, err := resolveGroupID(allWs.Groups, a["group"])
+func (svc *service) externalItemImport(doc collectionsDoc, targetWs categoryWorkspace, a control.Args) (mutationResult, error) {
+	groupID, err := resolveGroupID(targetWs.Groups, a["group"])
 	if err != nil {
 		return mutationResult{}, err
 	}
 	containerID := ""
 	if rawC := a["container"]; rawC != "" {
-		c, err := resolveContainer(allWs.Containers, groupID, rawC)
+		c, err := resolveContainer(targetWs.Containers, groupID, rawC)
 		if err != nil {
 			return mutationResult{}, err
 		}
@@ -550,54 +583,28 @@ func (svc *service) externalAllViewAdd(doc collectionsDoc, allWs categoryWorkspa
 		return mutationResult{}, err
 	}
 	if explicitCoord != nil && len(srcIDs) > 1 {
-		return mutationResult{}, fmt.Errorf("批量添加多个引用时不能指定单一 --x/--y，请使用 --keep-layout 或 layout set --items")
+		return mutationResult{}, fmt.Errorf("批量导入多个收藏时不能指定单一 --x/--y，请使用 --keep-layout 或 layout set --items")
 	}
-	keepLayout := parseOptionalKeepLayout(a, false)
-	policy := firstNonEmpty(strings.TrimSpace(a["on-conflict"]), "error")
-	startCount := len(allWs.Items)
-	view, err := svc.updateViewWorkspace("all", func(work *categoryWorkspace) error {
-		targetSurface := gridSurfaceKey{categoryID: "all", groupID: groupID, containerID: containerID}
-		_, names, occupants := snapshotSurfaceState(*work, targetSurface)
-		claimed := map[gridCoord]string{}
-		order := nextPageOrder(workspaceDoc(*work), groupID)
-		additions := make([]collectionItem, 0, len(srcIDs))
-		for _, srcID := range srcIDs {
-			srcItem, err := workspaceItemByID(srcWs, srcID)
-			if err != nil {
-				return err
-			}
-			desired := desiredMovedItemLayout(srcItem, containerID, false, keepLayout, explicitCoord)
-			if desired != nil {
-				if err := reserveCopySlot(srcID, &desired, occupants, names, claimed, policy); err != nil {
-					return err
-				}
-			}
-			added := collectionItem{
-				GroupID: groupID, SourceCategoryID: srcWs.ID, SourceItemID: srcID,
-				ContainerID: containerID, PageOrder: order,
-			}
-			if containerID != "" {
-				added.ContainerLayout = cloneLayoutPtr(desired)
-			} else {
-				added.Layout = cloneLayoutPtr(desired)
-			}
-			additions = append(additions, added)
-			order++
-		}
-		work.Items = append(work.Items, additions...)
-		return nil
-	})
+	refs := make([]importItemRef, 0, len(srcIDs))
+	for _, srcID := range srcIDs {
+		refs = append(refs, importItemRef{CategoryID: srcWs.ID, ItemID: srcID})
+	}
+	opts := layoutTransferOptions{
+		keepLayout: parseOptionalKeepLayout(a, false),
+		coord:      explicitCoord,
+		onConflict: firstNonEmpty(strings.TrimSpace(a["on-conflict"]), "error"),
+	}
+	view, created, err := svc.importCollectionItems(targetWs.ID, groupID, containerID, refs, opts)
 	if err != nil {
 		return mutationResult{}, err
 	}
-	created := view.Items[startCount:]
 	if len(created) == 1 {
 		return mutationResult{created[0].ID, enrichViewItem(view, created[0])}, nil
 	}
 	return createdItemsBatchResult(view, created), nil
 }
 
-func (svc *service) externalCopyGroupToAll(doc collectionsDoc, a control.Args) (mutationResult, error) {
+func (svc *service) externalGroupCopy(doc collectionsDoc, a control.Args) (mutationResult, error) {
 	srcWs, err := externalWorkspace(doc, a["source"])
 	if err != nil {
 		return mutationResult{}, err
@@ -606,20 +613,20 @@ func (svc *service) externalCopyGroupToAll(doc collectionsDoc, a control.Args) (
 	if err != nil {
 		return mutationResult{}, err
 	}
+	dstWs, err := externalWorkspace(doc, a["category"])
+	if err != nil {
+		return mutationResult{}, err
+	}
 	targetGroupID := ""
 	if rawG := a["group"]; rawG != "" {
-		allWs, err := buildAllCategoryWorkspace(doc)
-		if err != nil {
-			return mutationResult{}, err
-		}
-		targetGroupID, err = resolveGroupID(allWs.Groups, rawG)
+		targetGroupID, err = resolveGroupID(dstWs.Groups, rawG)
 		if err != nil {
 			return mutationResult{}, err
 		}
 	}
 	keepLayout := parseOptionalKeepLayout(a, true)
 	policy := firstNonEmpty(strings.TrimSpace(a["on-conflict"]), "auto")
-	res, err := svc.copyGroupToAllViewWithOptions(srcWs.ID, srcGroupID, targetGroupID, a["name"], keepLayout, policy)
+	res, err := svc.copyGroupToCategoryWithOptions(srcWs.ID, srcGroupID, dstWs.ID, targetGroupID, a["name"], keepLayout, policy)
 	if err != nil {
 		return mutationResult{}, err
 	}
@@ -761,7 +768,7 @@ func (svc *service) externalContainerMembership(ws categoryWorkspace, container 
 }
 
 func (svc *service) applySingleContainerMembershipWithCoord(categoryID string, container desktopContainer, itemID, destContainerID string, coord *folderGridLayout, policy string) error {
-	_, err := svc.updateViewWorkspace(categoryID, func(work *categoryWorkspace) error {
+	_, err := svc.updateWorkspace(categoryID, func(work *categoryWorkspace) error {
 		surface := gridSurfaceKey{categoryID: work.ID, groupID: container.GroupID, containerID: destContainerID}
 		selfKey := gridObjectKey{categoryID: work.ID, kind: "item", id: itemID}
 		desired := cloneLayoutPtr(coord)

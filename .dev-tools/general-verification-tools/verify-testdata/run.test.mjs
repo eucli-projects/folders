@@ -4,7 +4,6 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  assertAllViewMatchesFixture,
   assertAssetPngFiles,
   assertCategoryMatchesFixture,
   assertHealthPayload,
@@ -15,7 +14,7 @@ import {
 } from './run.mjs'
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-const EXPECTED = { dataSchemaVersion: 1, dataVersion: 10 }
+const EXPECTED = { dataSchemaVersion: 1, dataVersion: 12 }
 const ASSET_A = `wallpapers/${'a'.repeat(40)}.png`
 const ASSET_B = `wallpapers/${'b'.repeat(40)}.png`
 const ICON_ASSET = `icons/${'c'.repeat(40)}.png`
@@ -50,9 +49,41 @@ function makeDoc() {
   const folderWallpaper = makeWallpaper(ASSET_A)
   return {
     schemaVersion: 1,
-    dataVersion: 10,
+    dataVersion: 12,
     categoryOrder: ['all', 'folder', 'url', 'file'],
     categories: [
+      {
+        id: 'all',
+        groups: [{ id: 'default', name: '全部' }],
+        items: [
+          {
+            id: 'all-item-1',
+            name: '全部条目一',
+            target: { kind: 'folder', path: 'placeholder/all-item-1' },
+            groupId: 'default',
+            pageOrder: 0,
+            createdAt: '2026-01-02T00:00:00.000Z',
+            updatedAt: '2026-01-02T00:00:00.000Z',
+            createdAtMs: 1,
+            updatedAtMs: 1,
+            layout: { x: 2, y: 2 },
+          },
+          {
+            id: 'all-item-2',
+            name: '全部网址二',
+            target: { kind: 'url', url: 'https://example.invalid/all-2' },
+            groupId: 'default',
+            pageOrder: 1,
+            createdAt: '2026-01-02T00:00:00.000Z',
+            updatedAt: '2026-01-02T00:00:00.000Z',
+            createdAtMs: 1,
+            updatedAtMs: 1,
+            layout: { x: 4, y: 2 },
+          },
+        ],
+        containers: [],
+        desktop: { wallpaper: makeWallpaper(ASSET_B), iconLayout: { rowGap: 0, columnGap: 0, iconScale: 0.75 } },
+      },
       {
         id: 'folder',
         groups: [{ id: 'default', name: '默认' }],
@@ -88,11 +119,6 @@ function makeDoc() {
         desktop: { wallpaper: makeWallpaper(ASSET_B), iconLayout: { rowGap: 0, columnGap: 0, iconScale: 0.75 } },
       },
     ],
-    allView: {
-      groups: [{ id: 'default', name: '全部' }],
-      items: [{ groupId: 'default', categoryId: 'folder', itemId: 'item-1', pageOrder: 0, layout: { x: 2, y: 2 } }],
-      desktop: { wallpaper: makeWallpaper(ASSET_B), iconLayout: { rowGap: 0, columnGap: 0, iconScale: 0.75 } },
-    },
     uiState: { activeCategoryId: 'all', groupIdByCategory: { all: 'default', folder: 'default', url: '', file: '' } },
   }
 }
@@ -110,13 +136,13 @@ test('assertHealthPayload 校验基底字段与数据版本', () => {
     assertHealthPayload({
       ok: true,
       dataDir: 'D:/data',
-      data: { ok: true, schemaVersion: 1, dataVersion: 10 },
+      data: { ok: true, schemaVersion: 1, dataVersion: 12 },
     }, EXPECTED),
-    { dataDir: 'D:/data', schemaVersion: 1, dataVersion: 10 },
+    { dataDir: 'D:/data', schemaVersion: 1, dataVersion: 12 },
   )
   assert.throws(() => assertHealthPayload(null, EXPECTED), /不是对象/u)
   assert.throws(
-    () => assertHealthPayload({ ok: false, dataDir: 'x', data: { ok: true, schemaVersion: 1, dataVersion: 10 } }, EXPECTED),
+    () => assertHealthPayload({ ok: false, dataDir: 'x', data: { ok: true, schemaVersion: 1, dataVersion: 12 } }, EXPECTED),
     /ok 应为 true/u,
   )
   assert.throws(
@@ -125,19 +151,19 @@ test('assertHealthPayload 校验基底字段与数据版本', () => {
   )
   assert.throws(
     () => assertHealthPayload({ ok: true, dataDir: 'x', data: { ok: true, schemaVersion: 1, dataVersion: 8 } }, EXPECTED),
-    /dataVersion 应为 10/u,
+    /dataVersion 应为 12/u,
   )
 })
 
-test('assertCategoryMatchesFixture 忽略键序并逐字段校验', () => {
+test('assertCategoryMatchesFixture 忽略键序并统一校验全部与具体分类', () => {
   const doc = makeDoc()
-  const fixtureCategory = doc.categories[0]
-  const view = {
+  const folderCategory = doc.categories.find((c) => c.id === 'folder')
+  const folderView = {
     id: 'folder',
     schemaVersion: 1,
-    dataVersion: 10,
+    dataVersion: 12,
     groups: [{ name: '默认', id: 'default' }],
-    items: fixtureCategory.items.map((item) => ({
+    items: folderCategory.items.map((item) => ({
       id: item.id,
       name: item.name,
       target: { path: item.target.path, kind: item.target.kind },
@@ -152,57 +178,40 @@ test('assertCategoryMatchesFixture 忽略键序并逐字段校验', () => {
     containers: [],
     desktop: {
       iconLayout: { rowGap: 0, columnGap: 0, iconScale: 0.75 },
-      wallpaper: fixtureCategory.desktop.wallpaper,
+      wallpaper: folderCategory.desktop.wallpaper,
     },
   }
-  assert.deepEqual(assertCategoryMatchesFixture(view, fixtureCategory, EXPECTED), {
+  assert.deepEqual(assertCategoryMatchesFixture(folderView, folderCategory, EXPECTED), {
     categoryId: 'folder',
     groups: 1,
     items: 1,
     containers: 0,
   })
 
+  const allCategory = doc.categories.find((c) => c.id === 'all')
+  const allView = {
+    id: 'all',
+    schemaVersion: 1,
+    dataVersion: 12,
+    groups: allCategory.groups,
+    items: allCategory.items,
+    containers: allCategory.containers,
+    desktop: allCategory.desktop,
+  }
+  assert.deepEqual(assertCategoryMatchesFixture(allView, allCategory, EXPECTED), {
+    categoryId: 'all',
+    groups: 1,
+    items: 2,
+    containers: 0,
+  })
+
   assert.throws(
-    () => assertCategoryMatchesFixture({ ...view, items: [] }, fixtureCategory, EXPECTED),
+    () => assertCategoryMatchesFixture({ ...folderView, items: [] }, folderCategory, EXPECTED),
     /items 与生成数据不一致/u,
   )
   assert.throws(
-    () => assertCategoryMatchesFixture({ ...view, schemaVersion: 2 }, fixtureCategory, EXPECTED),
+    () => assertCategoryMatchesFixture({ ...folderView, schemaVersion: 2 }, folderCategory, EXPECTED),
     /schemaVersion/u,
-  )
-})
-
-test('assertAllViewMatchesFixture 校验来源引用、页序与桌面状态', () => {
-  const doc = makeDoc()
-  const view = {
-    id: 'all',
-    schemaVersion: 1,
-    dataVersion: 10,
-    groups: doc.allView.groups,
-    items: [
-      {
-        groupId: 'default',
-        id: 'all-folder-derived',
-        sourceCategoryId: 'folder',
-        sourceItemId: 'item-1',
-        pageOrder: 0,
-        layout: { x: 2, y: 2 },
-      },
-    ],
-    desktop: doc.allView.desktop,
-  }
-  assert.deepEqual(assertAllViewMatchesFixture(view, doc, EXPECTED), { allViewItems: 1 })
-
-  assert.throws(
-    () => assertAllViewMatchesFixture({ ...view, items: [] }, doc, EXPECTED),
-    /条目数应为/u,
-  )
-  assert.throws(
-    () => assertAllViewMatchesFixture({
-      ...view,
-      items: [{ ...view.items[0], pageOrder: 9 }],
-    }, doc, EXPECTED),
-    /pageOrder 不一致/u,
   )
 })
 
@@ -227,12 +236,10 @@ test('assertWallpaperDeckPayload 校验分类顺序、预设与素材引用', ()
   const doc = makeDoc()
   const deck = {
     schemaVersion: 1,
-    dataVersion: 10,
+    dataVersion: 12,
     categories: doc.categoryOrder.map((categoryId) => ({
       categoryId,
-      wallpaper: categoryId === 'all'
-        ? doc.allView.desktop.wallpaper
-        : doc.categories.find((category) => category.id === categoryId).desktop.wallpaper,
+      wallpaper: doc.categories.find((category) => category.id === categoryId).desktop.wallpaper,
     })),
   }
   const summary = assertWallpaperDeckPayload(deck, doc)
@@ -245,15 +252,13 @@ test('assertWallpaperDeckPayload 校验分类顺序、预设与素材引用', ()
   )
 
   const brokenDoc = JSON.parse(JSON.stringify(doc))
-  brokenDoc.categories[1].desktop.wallpaper.activeId = 'missing'
+  brokenDoc.categories[2].desktop.wallpaper.activeId = 'missing'
   const brokenDeck = {
     schemaVersion: 1,
-    dataVersion: 10,
+    dataVersion: 12,
     categories: brokenDoc.categoryOrder.map((categoryId) => ({
       categoryId,
-      wallpaper: categoryId === 'all'
-        ? brokenDoc.allView.desktop.wallpaper
-        : brokenDoc.categories.find((category) => category.id === categoryId).desktop.wallpaper,
+      wallpaper: brokenDoc.categories.find((category) => category.id === categoryId).desktop.wallpaper,
     })),
   }
   assert.throws(

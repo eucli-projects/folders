@@ -26,15 +26,17 @@ func (q *metadataQueue) beginReport(manual bool, now time.Time) {
 }
 
 func (q *metadataQueue) record(state metadataStatus) {
-	q.statuses[state.ID] = state
+	state.CategoryID = metadataCategoryID(state.CategoryID)
+	q.statuses[metadataItemKey(state.CategoryID, state.ID)] = state
 	q.revision++
 }
 
-func (q *metadataQueue) discard(id string) bool {
-	if _, ok := q.statuses[id]; !ok {
+func (q *metadataQueue) discard(categoryID, id string) bool {
+	key := metadataItemKey(categoryID, id)
+	if _, ok := q.statuses[key]; !ok {
 		return false
 	}
-	delete(q.statuses, id)
+	delete(q.statuses, key)
 	q.revision++
 	return true
 }
@@ -44,7 +46,12 @@ func (q *metadataQueue) report() metadataReport {
 	for _, state := range q.statuses {
 		rows = append(rows, state)
 	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].CategoryID != rows[j].CategoryID {
+			return rows[i].CategoryID < rows[j].CategoryID
+		}
+		return rows[i].ID < rows[j].ID
+	})
 	return metadataReport{Revision: q.revision, Manual: q.manual, Rows: rows}
 }
 

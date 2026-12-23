@@ -22,9 +22,6 @@ type externalContainerView struct {
 }
 
 func externalWorkspace(doc collectionsDoc, category string) (categoryWorkspace, error) {
-	if category == "all" {
-		return buildAllCategoryWorkspace(doc)
-	}
 	ws, _, err := workspaceByID(doc, category)
 	return ws, err
 }
@@ -40,11 +37,8 @@ func externalQuery(doc collectionsDoc, path, version string, a control.Args) (an
 		return queryLayoutExport(doc, version, a)
 	}
 	category := a["category"]
-	if path == "all-view/list" {
-		category = "all"
-	}
 	switch path {
-	case "item/list", "all-view/list":
+	case "item/list":
 		return queryItemList(doc, category, a["group"], a["container"])
 	case "item/search":
 		return queryItemSearch(doc, category, a["group"], a["query"])
@@ -74,7 +68,7 @@ func externalQuery(doc collectionsDoc, path, version string, a control.Args) (an
 }
 
 func queryItemList(doc collectionsDoc, category, rawGroup, rawContainer string) ([]externalItemView, error) {
-	workspaces, groupID, err := resolveListWorkspaces(doc, category, rawGroup, false)
+	workspaces, groupID, err := resolveListWorkspaces(doc, category, rawGroup)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +96,7 @@ func queryItemList(doc collectionsDoc, category, rawGroup, rawContainer string) 
 }
 
 func queryItemSearch(doc collectionsDoc, category, rawGroup, term string) ([]externalItemView, error) {
-	workspaces, groupID, err := resolveListWorkspaces(doc, category, rawGroup, false)
+	workspaces, groupID, err := resolveListWorkspaces(doc, category, rawGroup)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +143,7 @@ func queryItemGet(doc collectionsDoc, category, rawID string) (externalItemView,
 }
 
 func queryContainerList(doc collectionsDoc, category, rawGroup string) ([]externalContainerView, error) {
-	workspaces, groupID, err := resolveListWorkspaces(doc, category, rawGroup, true)
+	workspaces, groupID, err := resolveListWorkspaces(doc, category, rawGroup)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +201,7 @@ func queryContainerGet(doc collectionsDoc, category, rawGroup, rawID string) (ma
 	return map[string]any{"container": view, "items": items}, nil
 }
 
-func resolveListWorkspaces(doc collectionsDoc, category, rawGroup string, includeAll bool) ([]categoryWorkspace, string, error) {
+func resolveListWorkspaces(doc collectionsDoc, category, rawGroup string) ([]categoryWorkspace, string, error) {
 	if category != "" {
 		ws, err := externalWorkspace(doc, category)
 		if err != nil {
@@ -222,10 +216,7 @@ func resolveListWorkspaces(doc collectionsDoc, category, rawGroup string, includ
 		}
 		return []categoryWorkspace{ws}, groupID, nil
 	}
-	workspaces, err := allViewWorkspaces(doc, includeAll)
-	if err != nil {
-		return nil, "", err
-	}
+	workspaces := orderedCategoryWorkspaces(doc)
 	if rawGroup == "" {
 		return workspaces, "", nil
 	}

@@ -7,7 +7,7 @@ import { Box, Button, CircularProgress, Dialog, DialogContent, Paper, Stack, Tex
 import { DESKTOP_ICON_COLORS } from './folder-grid/desktopIconTokens'
 import { DesktopIconVisual } from './folder-grid/DesktopIconVisual'
 import { defaultDesktopIcon, sameDesktopIcon } from './iconAppearanceModel'
-import type { CollectionCategoryId, CollectionContainer, ContainerFormState, DesktopIcon, IconAppearanceCandidate, IconAppearanceState, WebIconDiscoveryProgress } from './types'
+import type { CollectionContainer, CollectionTargetKind, ContainerFormState, DesktopIcon, IconAppearanceCandidate, IconAppearanceState, WebIconDiscoveryProgress } from './types'
 
 export function ContainerDialog(props: {
   busy: boolean
@@ -45,7 +45,7 @@ export function IconAppearancePanel(props: {
   seed: string
   systemIconDisabledText?: string
   systemIconEnabled: boolean
-  targetKind: CollectionCategoryId
+  targetKind: CollectionTargetKind
   webIconDiscovery: WebIconDiscoveryProgress
   onChangeDraft(icon: DesktopIcon | null): void
   onFetchWebIcons?(): void
@@ -118,7 +118,7 @@ function IconCandidateGrid(props: {
   selectedCandidateId?: string
   selectedIcon: DesktopIcon | null
   seed: string
-  targetKind: CollectionCategoryId
+  targetKind: CollectionTargetKind
   onSelect(candidate: IconAppearanceCandidate): void
 }) {
   return (
@@ -162,7 +162,7 @@ function IconPreview(props: {
   seed: string
   shadow?: string | false
   size: number
-  targetKind: CollectionCategoryId
+  targetKind: CollectionTargetKind
 }) {
   if (props.dataUrl) {
     return (

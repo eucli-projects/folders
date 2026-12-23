@@ -49,33 +49,34 @@ func TestCLIWithFolders(t *testing.T) {
 	if detail["name"] != "示例文章 /doc" || detail["icon"] == nil {
 		t.Fatal("CLI item did not receive metadata", detail)
 	}
-	ref := call("all-view", "add", "--group", g.ID, "--source", "url", "--id", x.ID)
+	imported := call("item", "import", "--source", "url", "--id", x.ID, "--category", "all", "--group", g.ID)
+	directFolder := call("item", "add", "-c", "all", "-g", g.ID, "-t", "folder", "-n", "全部目录", "-p", `E:\AllDir`)
 	view, err := svc.readWorkspaceView("all")
-	if err != nil || len(view.Items) != 1 || view.Items[0].GroupID != g.ID || view.Items[0].ID != ref.ID {
+	if err != nil || len(view.Items) != 2 || itemByID(view, imported.ID) == nil || itemByID(view, directFolder.ID) == nil {
 		t.Fatal(view, err)
 	}
-	moved := call("item", "move", "--category", "all", "--id", ref.ID, "--group", "default", "--expected-version", ref.Version)
-	call("all-view", "remove", "--id", moved.ID, "--expected-version", moved.Version)
+	moved := call("item", "move", "--category", "all", "--id", imported.ID, "--group", "default", "--expected-version", directFolder.Version)
+	call("item", "remove", "--category", "all", "--id", moved.ID+","+directFolder.ID, "--expected-version", moved.Version)
 	call("item", "get", "--category", "url", "--id", x.ID)
 
-	// New ergonomics: name addressing, direct container add, copy-group into all with container preserved, -f auto-version.
+	// New ergonomics: name addressing, direct container add, group copy into all with container preserved, -f auto-version.
 	call("group", "add", "-c", "url", "-n", "资源")
 	call("container", "add", "-c", "url", "-g", "资源", "-n", "教程")
 	inBox := call("item", "add", "-c", "url", "-g", "资源", "-k", "教程", "-n", "手册", "-u", site.URL+"/guide")
 	waitMetadata(t, svc)
-	mirrored := call("all-view", "copy-group", "-s", "url", "--source-group", "资源")
+	mirrored := call("group", "copy", "-s", "url", "--source-group", "资源", "-c", "all")
 	allAfter, err := svc.readWorkspaceView("all")
 	if err != nil || len(allAfter.Containers) != 1 || allAfter.Containers[0].Name != "教程" {
-		t.Fatalf("copy-group did not preserve container in all: %+v %v", allAfter.Containers, err)
+		t.Fatalf("group copy did not preserve container in all: %+v %v", allAfter.Containers, err)
 	}
 	foundInAll := false
 	for _, it := range allAfter.Items {
-		if it.SourceItemID == inBox.ID && it.ContainerID == allAfter.Containers[0].ID {
+		if it.Target.URL == site.URL+"/guide" && it.ContainerID == allAfter.Containers[0].ID {
 			foundInAll = true
 		}
 	}
 	if !foundInAll {
-		t.Fatalf("mirrored item not placed in all-view container: %+v", allAfter.Items)
+		t.Fatalf("copied item not placed in all container: %+v", allAfter.Items)
 	}
 	call("container", "rename", "-c", "all", "-g", "资源", "-i", "教程", "-n", "全部教程", "-f")
 	srcAfter, err := svc.readWorkspaceView("url")
@@ -83,13 +84,13 @@ func TestCLIWithFolders(t *testing.T) {
 		t.Fatalf("source container unexpectedly modified: %+v %v", srcAfter.Containers, err)
 	}
 
-	// Layout coordinates end-to-end via real CLI process: single, batch, swap, coord query, copy-group whitespace preservation, export -o, restore --file.
+	// Layout coordinates end-to-end via real CLI process: single, batch, swap, coord query, group copy whitespace preservation, export -o, restore --file.
 	deskItem := call("item", "add", "-c", "url", "-g", "资源", "-n", "桌面站", "-u", site.URL+"/desk", "-x", "3", "-y", "2")
 	waitMetadata(t, svc)
 	call("layout", "set", "-c", "url", "-g", "资源", "-i", "教程", "-x", "1", "-y", "1", "-f")
 	call("layout", "set", "-c", "url", "-i", inBox.ID, "-x", "2", "-y", "0", "-f")
-	// Re-copy into a fresh all-view group and verify sparse coords & whitespace are preserved!
-	call("all-view", "copy-group", "-s", "url", "--source-group", "资源", "--name", "带坐标镜像")
+	// Re-copy into a fresh "all" group and verify sparse coords & whitespace are preserved!
+	call("group", "copy", "-s", "url", "--source-group", "资源", "-c", "all", "--name", "带坐标镜像")
 	allMirrored, err := svc.readWorkspaceView("all")
 	if err != nil {
 		t.Fatal(err)
@@ -101,10 +102,10 @@ func TestCLIWithFolders(t *testing.T) {
 		}
 	}
 	for _, it := range allMirrored.Items {
-		if it.SourceItemID == deskItem.ID && it.Layout != nil && it.Layout.X == 3 && it.Layout.Y == 2 {
+		if it.Target.URL == site.URL+"/desk" && it.Layout != nil && it.Layout.X == 3 && it.Layout.Y == 2 {
 			mirroredDeskOK = true
 		}
-		if it.SourceItemID == inBox.ID && it.ContainerLayout != nil && it.ContainerLayout.X == 2 && it.ContainerLayout.Y == 0 {
+		if it.Target.URL == site.URL+"/guide" && it.ContainerLayout != nil && it.ContainerLayout.X == 2 && it.ContainerLayout.Y == 0 {
 			mirroredMemberOK = true
 		}
 	}

@@ -32,4 +32,11 @@ describe('item creation target', () => {
     assert.doesNotThrow(() => assertItemCreationTarget(workspace(), { groupId: 'work', containerId: 'container-a' }))
     assert.throws(() => assertItemCreationTarget(workspace(), { groupId: 'archive', containerId: 'container-a' }), /group mismatch/)
   })
+
+  it('treats the isomorphic all workspace identically for desktop and container item creation', () => {
+    const allWorkspace = { ...workspace(), id: 'all' }
+    assert.deepEqual(desktopItemCreationTarget(allWorkspace, 'work'), { groupId: 'work' })
+    assert.deepEqual(containerItemCreationTarget(allWorkspace, allWorkspace.containers[0]), { groupId: 'work', containerId: 'container-a' })
+    assert.doesNotThrow(() => assertItemCreationTarget(allWorkspace, { groupId: 'work', containerId: 'container-a' }))
+  })
 })

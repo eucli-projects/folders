@@ -122,7 +122,7 @@ test('CLI 支持 --custom-file 定向注入', (t) => {
   ])
   assert.equal(injected.status, 0, injected.stderr)
   const payload = JSON.parse(injected.stdout)
-  assert.deepEqual(payload.counts['custom-inject'], { groups: 1, items: 0, allView: 0 })
+  assert.deepEqual(payload.counts['custom-inject'], { groups: 1, items: 0 })
 })
 
 test('参数错误退出码为 2', () => {

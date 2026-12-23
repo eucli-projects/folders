@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { Box } from '@mui/material'
-import { categoryDefinition } from '../categoryRegistry'
-import type { CollectionCategoryId, DesktopIcon } from '../types'
+import { targetKindDefinition } from '../categoryRegistry'
+import type { CollectionTargetKind, DesktopIcon } from '../types'
 import {
   DESKTOP_ICON_DRAG_SHADOW,
   DESKTOP_ICON_SURFACE_RADIUS,
@@ -19,7 +19,7 @@ type Props = {
   seed: string
   shadow?: string | false
   size?: number
-  targetKind?: CollectionCategoryId
+  targetKind?: CollectionTargetKind
 }
 
 export function DesktopIconVisual(props: Props): React.ReactNode {
@@ -32,7 +32,7 @@ export function DesktopIconVisual(props: Props): React.ReactNode {
   const isImageIcon = Boolean(imageAssetId && props.assetUrl)
   const imageSrc = imageAssetId && props.assetUrl ? (props.assetUrl(imageAssetId) || null) : null
   const shadow = props.shadow === false ? 'none' : props.dragging ? DESKTOP_ICON_DRAG_SHADOW : props.shadow ?? palette.shadow
-  const GlyphIcon = categoryDefinition(props.targetKind || 'folder').icon
+  const GlyphIcon = targetKindDefinition(props.targetKind || 'folder').icon
 
   return (
     <Box

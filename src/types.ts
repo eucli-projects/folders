@@ -30,8 +30,9 @@ export type CollectionsHealth = {
   data: CollectionsDataHealth
 }
 
-export type CollectionCategoryId = 'folder' | 'url' | 'file'
-export type CollectionViewCategoryId = CollectionCategoryId | 'all'
+export type CollectionTargetKind = 'folder' | 'url' | 'file'
+export type CollectionCategoryId = 'all' | CollectionTargetKind
+export type CollectionViewCategoryId = CollectionCategoryId
 
 export type CollectionGroup = { id: string; name: string }
 
@@ -49,7 +50,7 @@ export type DesktopWallpaperPreset = { id: string; name: string; assetId: string
 
 export type DesktopWallpaper = { activeId: string; presets: DesktopWallpaperPreset[] }
 
-export type CategoryDesktopWallpaper = { categoryId: CollectionViewCategoryId; wallpaper?: DesktopWallpaper }
+export type CategoryDesktopWallpaper = { categoryId: CollectionCategoryId; wallpaper?: DesktopWallpaper }
 
 export type DesktopWallpaperDeck = { schemaVersion: number; dataVersion: number; categories: CategoryDesktopWallpaper[] }
 
@@ -105,8 +106,6 @@ export type CollectionItem = {
   name: string
   target: CollectionTarget
   groupId: string
-  sourceCategoryId?: CollectionCategoryId
-  sourceItemId?: string
   pageOrder: number
   containerId?: string
   createdAt: string
@@ -119,7 +118,7 @@ export type CollectionItem = {
 }
 
 export type CategoryWorkspace = {
-  id: CollectionViewCategoryId
+  id: CollectionCategoryId
   groups: CollectionGroup[]
   items: CollectionItem[]
   containers: CollectionContainer[]
@@ -129,15 +128,15 @@ export type CategoryWorkspace = {
 export type CategoryWorkspaceView = CategoryWorkspace & {
   schemaVersion: number
   dataVersion: number
-  categoryOrder: CollectionViewCategoryId[]
+  categoryOrder: CollectionCategoryId[]
   uiState: FoldersUiState
 }
 
 export type KeyboardNavOrigin = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
 
 export type FoldersUiState = {
-  activeCategoryId: CollectionViewCategoryId
-  groupIdByCategory: Record<CollectionViewCategoryId, string>
+  activeCategoryId: CollectionCategoryId
+  groupIdByCategory: Record<CollectionCategoryId, string>
   keyboardNavOrigin?: KeyboardNavOrigin
 }
 
@@ -145,13 +144,13 @@ export type CollectionsDoc = {
   schemaVersion: number
   dataVersion: number
   activeCategoryId: CollectionCategoryId
-  categoryOrder: CollectionViewCategoryId[]
+  categoryOrder: CollectionCategoryId[]
   categories: CategoryWorkspace[]
   uiState: FoldersUiState
   updatedAt: string
 }
 
-export type AllViewItemCandidate = { categoryId: CollectionCategoryId; item: CollectionItem }
+export type ImportItemCandidate = { categoryId: CollectionTargetKind; item: CollectionItem }
 
 export type PendingRequest = {
   resolve: (value: unknown) => void
@@ -193,6 +192,7 @@ export type IconAppearanceState = {
 }
 
 export type CollectionItemFormState = {
+  targetKind: CollectionTargetKind
   name: string
   target: string
   groupId: string

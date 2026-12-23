@@ -215,7 +215,7 @@ func resolveLayoutSpecTarget(ws categoryWorkspace, defaultGroup, defaultContaine
 }
 
 func queryLayoutExport(doc collectionsDoc, version string, a control.Args) (layoutSnapshot, error) {
-	workspaces, groupID, err := resolveListWorkspaces(doc, a["category"], a["group"], true)
+	workspaces, groupID, err := resolveListWorkspaces(doc, a["category"], a["group"])
 	if err != nil {
 		return layoutSnapshot{}, err
 	}
@@ -281,10 +281,7 @@ func (svc *service) externalLayoutApplySnapshot(doc collectionsDoc, a control.Ar
 	}
 	missingPolicy := firstNonEmpty(strings.TrimSpace(a["missing"]), defaultMissing)
 
-	wsByCat, err := editableWorkspaceMap(doc)
-	if err != nil {
-		return mutationResult{}, err
-	}
+	wsByCat := editableWorkspaceMap(doc)
 	scopeCat := strings.TrimSpace(a["category"])
 	opsBySurface := map[gridSurfaceKey][]desiredLayoutOp{}
 	surfaceOrder := []gridSurfaceKey{}
@@ -463,20 +460,15 @@ func parseLayoutSnapshotPayload(raw string) ([]layoutSnapshotEntryInput, error) 
 	return entries, nil
 }
 
-func editableWorkspaceMap(doc collectionsDoc) (map[string]*categoryWorkspace, error) {
-	out := make(map[string]*categoryWorkspace, len(doc.Categories)+1)
+func editableWorkspaceMap(doc collectionsDoc) map[string]*categoryWorkspace {
+	out := make(map[string]*categoryWorkspace, len(doc.Categories))
 	for i := range doc.Categories {
 		ws := doc.Categories[i]
 		ws.Items = append([]collectionItem(nil), ws.Items...)
 		ws.Containers = append([]desktopContainer(nil), ws.Containers...)
 		out[ws.ID] = &ws
 	}
-	allWs, err := buildAllCategoryWorkspace(doc)
-	if err != nil {
-		return nil, err
-	}
-	out["all"] = &allWs
-	return out, nil
+	return out
 }
 
 func (svc *service) commitMultiWorkspaceLayouts(doc collectionsDoc, wsByCat map[string]*categoryWorkspace, modified map[string]bool) error {
@@ -485,17 +477,6 @@ func (svc *service) commitMultiWorkspaceLayouts(doc collectionsDoc, wsByCat map[
 		if modified[catID] {
 			doc.Categories[i] = *wsByCat[catID]
 		}
-	}
-	if modified["all"] {
-		allWs := wsByCat["all"]
-		refs := make([]allViewItemReference, 0, len(allWs.Items))
-		for _, item := range allWs.Items {
-			refs = append(refs, allViewItemReference{
-				GroupID: item.GroupID, CategoryID: item.SourceCategoryID, ItemID: item.SourceItemID,
-				ContainerID: item.ContainerID, Layout: item.Layout, ContainerLayout: item.ContainerLayout, PageOrder: item.PageOrder,
-			})
-		}
-		doc.AllView.Groups, doc.AllView.Items, doc.AllView.Containers = allWs.Groups, refs, allWs.Containers
 	}
 	return svc.writeCollections(doc)
 }

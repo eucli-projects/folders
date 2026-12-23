@@ -18,7 +18,7 @@ export function MetadataPreview(props: Props) {
       subscribe(notify: () => void) {
         let live = true
         toast.put('metadata-preview', { kind: 'progress', message: '正在读取可补全的网址…' })
-        void client.request<Plan[]>('collections.metadata.preview', { id: intent.id }).then(rows => {
+        void client.request<Plan[]>('collections.metadata.preview', { categoryId: intent.categoryId, id: intent.id }).then(rows => {
           if (!live) return
           toast.clear('metadata-preview')
           if (!rows.length) {
@@ -53,7 +53,7 @@ function Choices({ client, intent, close, rows }: Props & { rows: Plan[] }) {
   const submit = async () => {
     setSubmitting(true)
     try {
-      await client.request('collections.metadata.start', { id: intent.id, selection })
+      await client.request('collections.metadata.start', { categoryId: intent.categoryId, id: intent.id, selection })
       close()
     } catch (e) { toast.show(errorMessage(e, '提交网页信息任务失败'), 'error'); setSubmitting(false) }
   }
@@ -64,8 +64,8 @@ function Choices({ client, intent, close, rows }: Props & { rows: Plan[] }) {
     <DialogContent dividers>
       <Stack spacing={1.5}>
         <Typography variant="body2" color="text.secondary">
-          {intent.id ? '仅替换勾选项，包括手动设置的值。获取失败时保留原值。「全部」中引用的图标也会同步。'
-            : '范围：网址分类的全部分组。仅列出缺失项和默认名称。旧名称来源不明时，需你主动勾选才会替换。'}
+          {intent.id ? '仅替换勾选项，包括手动设置的值。获取失败时保留原值。'
+            : '范围：当前分类的全部分组。仅列出缺失项和默认名称。旧名称来源不明时，需你主动勾选才会替换。'}
           确认后会访问这些网页，不使用浏览器登录状态。
         </Typography>
         <Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 56px 56px', alignItems: 'center', gap: 0.5 }}>

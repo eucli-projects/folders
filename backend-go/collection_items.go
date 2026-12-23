@@ -36,7 +36,7 @@ func (svc *service) addItem(category string, payload collectionItem) (categoryWo
 		return nil
 	})
 	if err == nil {
-		svc.queueNewURL(view.Items[len(view.Items)-1])
+		svc.queueNewURL(view.ID, view.Items[len(view.Items)-1])
 	}
 	return view, err
 }
@@ -50,66 +50,28 @@ func (svc *service) updateItem(category string, item collectionItem) (categoryWo
 }
 
 func (svc *service) saveItemEdit(category string, payload collectionItem, nameSet, iconSet bool) (categoryWorkspaceView, error) {
-	if normalizeViewCategoryID(category) == "all" {
-		return svc.saveAllViewItemEdit(payload, nameSet, iconSet)
-	}
-	var changedURL bool
+	var changedURL, forgotURL bool
 	var edited collectionItem
 	view, err := svc.updateWorkspace(category, func(ws *categoryWorkspace) error {
 		var err error
-		edited, changedURL, err = editWorkspaceItem(ws, payload.ID, payload, nameSet, iconSet, false)
+		edited, changedURL, forgotURL, err = editWorkspaceItem(ws, payload.ID, payload, nameSet, iconSet, false)
 		return err
 	})
-	if err == nil && changedURL {
-		svc.queueNewURL(edited)
+	if err == nil {
+		if forgotURL {
+			svc.forgetMetadata(view.ID, edited.ID)
+		}
+		if changedURL {
+			svc.queueNewURL(view.ID, edited)
+		}
 	}
 	return view, err
 }
 
-func (svc *service) saveAllViewItemEdit(payload collectionItem, nameSet, iconSet bool) (categoryWorkspaceView, error) {
-	doc, err := svc.readCollections()
-	if err != nil {
-		return categoryWorkspaceView{}, err
-	}
-	sourceCategoryID, sourceItemID, err := resolveAllViewItemSource(doc, payload.ID)
-	if err != nil {
-		return categoryWorkspaceView{}, err
-	}
-	ws, index, err := workspaceByID(doc, sourceCategoryID)
-	if err != nil {
-		return categoryWorkspaceView{}, err
-	}
-	edited, changedURL, err := editWorkspaceItem(&ws, sourceItemID, payload, nameSet, iconSet, true)
-	if err != nil {
-		return categoryWorkspaceView{}, err
-	}
-	doc.Categories[index] = ws
-	if err := svc.writeCollections(doc); err != nil {
-		return categoryWorkspaceView{}, err
-	}
-	if changedURL {
-		svc.queueNewURL(edited)
-	}
-	return svc.readWorkspaceView("all")
-}
-
-func resolveAllViewItemSource(doc collectionsDoc, viewItemID string) (string, string, error) {
-	id := strings.TrimSpace(viewItemID)
-	if id == "" {
-		return "", "", errors.New("item id is required")
-	}
-	for _, ref := range doc.AllView.Items {
-		if allViewItemID(ref) == id {
-			return ref.CategoryID, ref.ItemID, nil
-		}
-	}
-	return "", "", fmt.Errorf("item not found: %s", id)
-}
-
-func editWorkspaceItem(ws *categoryWorkspace, itemID string, payload collectionItem, nameSet, iconSet, preservePlacement bool) (collectionItem, bool, error) {
+func editWorkspaceItem(ws *categoryWorkspace, itemID string, payload collectionItem, nameSet, iconSet, preservePlacement bool) (collectionItem, bool, bool, error) {
 	id := strings.TrimSpace(itemID)
 	if id == "" {
-		return collectionItem{}, false, errors.New("item id is required")
+		return collectionItem{}, false, false, errors.New("item id is required")
 	}
 	itemIndex := -1
 	for i := range ws.Items {
@@ -119,7 +81,7 @@ func editWorkspaceItem(ws *categoryWorkspace, itemID string, payload collectionI
 		}
 	}
 	if itemIndex < 0 {
-		return collectionItem{}, false, fmt.Errorf("item not found: %s", id)
+		return collectionItem{}, false, false, fmt.Errorf("item not found: %s", id)
 	}
 	old := ws.Items[itemIndex]
 	payload.ID = old.ID
@@ -132,12 +94,13 @@ func editWorkspaceItem(ws *categoryWorkspace, itemID string, payload collectionI
 	}
 	item, err := normalizeWorkspaceItem(payload, *ws, false)
 	if err != nil {
-		return collectionItem{}, false, err
+		return collectionItem{}, false, false, err
 	}
 	mergeItemEdit(&item, old, ws, nameSet, iconSet)
-	changedURL := ws.ID == "url" && item.Target.URL != old.Target.URL
+	changedURL := item.Target.Kind == "url" && (old.Target.Kind != "url" || item.Target.URL != old.Target.URL)
+	forgotURL := old.Target.Kind == "url" && item.Target.Kind != "url"
 	ws.Items[itemIndex] = item
-	return item, changedURL, nil
+	return item, changedURL, forgotURL, nil
 }
 
 func resetDerivedFields(item *collectionItem) {
@@ -172,19 +135,31 @@ func mergeItemEdit(item *collectionItem, old collectionItem, ws *categoryWorkspa
 	if !nameSet {
 		item.Name = old.Name
 	}
-	if ws.ID == "url" {
-		changedURL := item.Target.URL != old.Target.URL
-		item.WebNameSource = old.WebNameSource
-		item.WebIconSource = old.WebIconSource
-		if nameSet {
-			item.WebNameSource = webManual
+	if item.Target.Kind != "url" {
+		item.WebNameSource = ""
+		item.WebIconSource = ""
+		return
+	}
+	if old.Target.Kind != "url" {
+		item.WebNameSource = webManual
+		if !nameSet {
+			item.WebNameSource = webDomain
 		}
-		if iconSet {
+		if item.Icon != nil {
 			item.WebIconSource = webManual
 		}
-		if changedURL {
-			resetDerivedFields(item)
-		}
+		return
 	}
-
+	changedURL := item.Target.URL != old.Target.URL
+	item.WebNameSource = old.WebNameSource
+	item.WebIconSource = old.WebIconSource
+	if nameSet {
+		item.WebNameSource = webManual
+	}
+	if iconSet {
+		item.WebIconSource = webManual
+	}
+	if changedURL {
+		resetDerivedFields(item)
+	}
 }

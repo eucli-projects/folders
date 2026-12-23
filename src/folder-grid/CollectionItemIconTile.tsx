@@ -126,7 +126,7 @@ export function CollectionItemIconTile(props: Props): React.ReactNode {
           dragging={props.dragging}
           icon={props.item.icon}
           radius={iconRadius}
-          seed={`${props.item.target.kind}:${props.item.sourceItemId || props.item.id}:${props.item.name}`}
+          seed={`${props.item.target.kind}:${props.item.id}:${props.item.name}`}
           size={iconSize}
           targetKind={props.item.target.kind}
         />
@@ -191,8 +191,8 @@ function SourceCategoryBadge(props: { icon: SvgIconComponent; label: string }) {
   return (
     <Box
       className="desktop-grid-source-badge"
-      aria-label={`来源分类：${props.label}`}
-      title={`来源分类：${props.label}`}
+      aria-label={`类型：${props.label}`}
+      title={`类型：${props.label}`}
       sx={{
         position: 'absolute',
         right: 12,

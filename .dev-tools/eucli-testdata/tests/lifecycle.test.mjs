@@ -45,21 +45,16 @@ test('fresh → append → reset → clean 全生命周期', (t) => {
   const doc = readJson(dataPath)
   assert.equal(doc.schemaVersion, fresh.dataSchemaVersion)
   assert.equal(doc.dataVersion, fresh.dataVersion)
-  assert.equal(doc.activeCategoryId, 'folder')
+  assert.equal(doc.activeCategoryId, 'all')
   assert.deepEqual(doc.categoryOrder, ['all', 'folder', 'url', 'file'])
-  assert.deepEqual(doc.categories.map((category) => category.id), ['folder', 'url', 'file'])
+  assert.deepEqual(doc.categories.map((category) => category.id), ['all', 'folder', 'url', 'file'])
   for (const category of doc.categories) {
-    assert.deepEqual(category.groups, [{ id: 'default', name: '默认' }])
+    assert.deepEqual(category.groups, [{ id: 'default', name: category.id === 'all' ? '全部' : '默认' }])
     assert.deepEqual(category.items, [])
     assert.deepEqual(category.containers, [])
     assert.deepEqual(category.desktop, { iconLayout: { rowGap: 0, columnGap: 0, iconScale: 0.75 } })
   }
-  assert.deepEqual(doc.allView, {
-    groups: [{ id: 'default', name: '全部' }],
-    items: [],
-    containers: [],
-    desktop: { iconLayout: { rowGap: 0, columnGap: 0, iconScale: 0.75 } },
-  })
+  assert.equal(doc.allView, undefined)
   assert.deepEqual(doc.uiState, {
     activeCategoryId: 'all',
     groupIdByCategory: { all: 'default', folder: 'default', url: 'default', file: 'default' },

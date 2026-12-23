@@ -92,7 +92,7 @@ func TestEnsureReadyMigratesLegacyFlatWorkspaceToCategories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if doc.SchemaVersion != dataSchemaVersion || doc.DataVersion != dataVersion || doc.ActiveCategoryID != defaultCategoryID || len(doc.Categories) != 3 || !sameStrings(doc.CategoryOrder, defaultViewCategoryOrder()) {
+	if doc.SchemaVersion != dataSchemaVersion || doc.DataVersion != dataVersion || doc.ActiveCategoryID != defaultCategoryID || len(doc.Categories) != 4 || !sameStrings(doc.CategoryOrder, defaultCategoryOrder()) {
 		t.Fatalf("unexpected migrated doc metadata: %#v", doc)
 	}
 	folder, _, err := workspaceByID(doc, "folder")
@@ -108,7 +108,7 @@ func TestEnsureReadyMigratesLegacyFlatWorkspaceToCategories(t *testing.T) {
 	if folder.Desktop.IconLayout.IconScale != defaultDesktopIconScale || folder.Desktop.IconLayout.RowGap != 38 || folder.Desktop.IconLayout.ColumnGap != 40 {
 		t.Fatalf("legacy icon layout was not normalized: %#v", folder.Desktop.IconLayout)
 	}
-	for _, id := range []string{"url", "file"} {
+	for _, id := range []string{"all", "url", "file"} {
 		workspace, _, err := workspaceByID(doc, id)
 		if err != nil {
 			t.Fatal(err)
@@ -120,8 +120,8 @@ func TestEnsureReadyMigratesLegacyFlatWorkspaceToCategories(t *testing.T) {
 
 	state := readJSONMap(t, filepath.Join(svc.dataDir, migrationStateFile))
 	applied := state["applied"].([]any)
-	if len(applied) != 7 {
-		t.Fatalf("expected seven migration records, got %#v", applied)
+	if len(applied) != 8 {
+		t.Fatalf("expected eight migration records, got %#v", applied)
 	}
 	entry := applied[0].(map[string]any)
 	if entry["id"] != "2026-05-12-folders-data-v4-to-v5" || int(entry["fromVersion"].(float64)) != 4 || int(entry["toVersion"].(float64)) != 5 {
@@ -151,10 +151,14 @@ func TestEnsureReadyMigratesLegacyFlatWorkspaceToCategories(t *testing.T) {
 	if entry["id"] != allViewContainersMigration().ID || int(entry["fromVersion"].(float64)) != 10 || int(entry["toVersion"].(float64)) != 11 {
 		t.Fatalf("unexpected all view container migration entry: %#v", entry)
 	}
+	entry = applied[7].(map[string]any)
+	if entry["id"] != isomorphicAllCategoryMigration().ID || int(entry["fromVersion"].(float64)) != 11 || int(entry["toVersion"].(float64)) != 12 {
+		t.Fatalf("unexpected isomorphic all category migration entry: %#v", entry)
+	}
 	if doc.UIState.ActiveCategoryID != "all" || doc.UIState.GroupIDByCategory["folder"] != defaultGroupID || doc.UIState.GroupIDByCategory["all"] != defaultGroupID {
 		t.Fatalf("unexpected migrated ui state: %#v", doc.UIState)
 	}
-	assertRecoveryPackageCount(t, svc, 7)
+	assertRecoveryPackageCount(t, svc, 8)
 	if health := svc.health(); !health.Data.OK {
 		t.Fatalf("expected healthy migrated data: %#v", health)
 	}
@@ -171,10 +175,10 @@ func TestRunMigrationsIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := readJSONMap(t, filepath.Join(svc.dataDir, migrationStateFile))
-	if applied := state["applied"].([]any); len(applied) != 7 {
+	if applied := state["applied"].([]any); len(applied) != 8 {
 		t.Fatalf("migration should apply once, got %#v", applied)
 	}
-	assertRecoveryPackageCount(t, svc, 7)
+	assertRecoveryPackageCount(t, svc, 8)
 }
 
 func TestEnsureReadyRejectsNewerDataVersion(t *testing.T) {
@@ -279,10 +283,10 @@ func TestDefaultCollectionsDocHasIndependentWorkspaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if doc.ActiveCategoryID != defaultCategoryID || len(doc.Categories) != 3 || !sameStrings(doc.CategoryOrder, defaultViewCategoryOrder()) {
+	if doc.ActiveCategoryID != defaultCategoryID || len(doc.Categories) != 4 || !sameStrings(doc.CategoryOrder, defaultCategoryOrder()) {
 		t.Fatalf("unexpected default collections doc: %#v", doc)
 	}
-	for _, id := range []string{"folder", "url", "file"} {
+	for _, id := range []string{"all", "folder", "url", "file"} {
 		workspace, _, err := workspaceByID(doc, id)
 		if err != nil {
 			t.Fatal(err)
@@ -705,7 +709,7 @@ func TestCategoryOrderSavePersistsAndOrdersWorkspaces(t *testing.T) {
 	if !sameStrings(persisted.CategoryOrder, []string{"url", "all", "file", "folder"}) {
 		t.Fatalf("unexpected persisted category order: %#v", persisted.CategoryOrder)
 	}
-	if got := []string{persisted.Categories[0].ID, persisted.Categories[1].ID, persisted.Categories[2].ID}; !sameStrings(got, []string{"url", "file", "folder"}) {
+	if got := []string{persisted.Categories[0].ID, persisted.Categories[1].ID, persisted.Categories[2].ID, persisted.Categories[3].ID}; !sameStrings(got, []string{"url", "all", "file", "folder"}) {
 		t.Fatalf("expected categories to follow categoryOrder, got categories=%#v order=%#v", got, persisted.CategoryOrder)
 	}
 	if _, err := svc.saveUIState(foldersUIState{ActiveCategoryID: "folder", GroupIDByCategory: map[string]string{"all": defaultGroupID, "folder": defaultGroupID, "url": defaultGroupID, "file": defaultGroupID}}); err != nil {
@@ -719,7 +723,7 @@ func TestCategoryOrderSavePersistsAndOrdersWorkspaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if folderDoc.ID != "folder" || persisted.ActiveCategoryID != defaultCategoryID {
+	if folderDoc.ID != "folder" || persisted.ActiveCategoryID != "folder" {
 		t.Fatalf("expected explicit active category to control returned view, got doc=%#v persisted=%#v", folderDoc.ID, persisted.ActiveCategoryID)
 	}
 	if _, err := svc.saveCategoryOrder([]string{"url", "url", "file", "folder"}); err == nil || !strings.Contains(err.Error(), "duplicate") {
@@ -1196,6 +1200,22 @@ func TestCollectionItemValidationRequiresTargetAndValidGroup(t *testing.T) {
 	}
 	if _, err := svc.addItem("folder", collectionItem{ID: "site", Name: "Wrong", Target: urlTarget("https://example.com"), GroupID: defaultGroupID}); err == nil {
 		t.Fatal("expected category and target mismatch to fail")
+	}
+	// The "all" category accepts folder, url, and file targets natively.
+	allView, err := svc.addItem("all", collectionItem{ID: "all-folder", Name: "AllFolder", Target: folderTarget(`E:\Projects`), GroupID: defaultGroupID})
+	if err != nil {
+		t.Fatalf("expected all category to accept folder target: %v", err)
+	}
+	allView, err = svc.addItem("all", collectionItem{ID: "all-url", Name: "AllURL", Target: urlTarget("https://example.com"), GroupID: defaultGroupID})
+	if err != nil {
+		t.Fatalf("expected all category to accept url target: %v", err)
+	}
+	allView, err = svc.addItem("all", collectionItem{ID: "all-file", Name: "AllFile", Target: collectionTarget{Kind: "file", Path: `E:\Notes\readme.md`}, GroupID: defaultGroupID})
+	if err != nil {
+		t.Fatalf("expected all category to accept file target: %v", err)
+	}
+	if len(allView.Items) != 3 {
+		t.Fatalf("expected 3 mixed-kind items in all category, got %#v", allView.Items)
 	}
 }
 

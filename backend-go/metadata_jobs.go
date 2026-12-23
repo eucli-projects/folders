@@ -23,17 +23,19 @@ type metadataFields struct {
 func (f metadataFields) empty() bool { return !f.Title && !f.Icon }
 
 type metadataJob struct {
-	ctx      context.Context
-	original collectionItem
-	fields   metadataFields
+	ctx        context.Context
+	categoryID string
+	original   collectionItem
+	fields     metadataFields
 }
 
 type metadataStatus struct {
-	ID     string         `json:"id"`
-	Name   string         `json:"name"`
-	State  string         `json:"state"`
-	Detail string         `json:"detail,omitempty"`
-	Retry  metadataFields `json:"retry"`
+	CategoryID string         `json:"categoryId,omitempty"`
+	ID         string         `json:"id"`
+	Name       string         `json:"name"`
+	State      string         `json:"state"`
+	Detail     string         `json:"detail,omitempty"`
+	Retry      metadataFields `json:"retry"`
 }
 
 type metadataQueue struct {
@@ -57,27 +59,29 @@ func (svc *service) startMetadata() func() {
 	return func() { cancel(); svc.mu.Lock(); q.waiting = nil; svc.mu.Unlock(); q.wg.Wait() }
 }
 
-func (svc *service) queueNewURL(item collectionItem) {
+func (svc *service) queueNewURL(categoryID string, item collectionItem) {
 	if item.Target.Kind != "url" || svc.metadata.ctx == nil {
 		return
 	}
-	svc.forgetMetadata(item.ID)
+	categoryID = metadataCategoryID(categoryID)
+	svc.forgetMetadata(categoryID, item.ID)
 	fields := metadataFields{Title: item.WebNameSource == webDomain, Icon: item.Icon == nil && item.WebIconSource != webManual}
 	if !fields.empty() {
 		svc.metadata.beginReport(false, time.Now())
-		svc.enqueueMetadata(metadataJob{original: item, fields: fields})
+		svc.enqueueMetadata(metadataJob{categoryID: categoryID, original: item, fields: fields})
 		svc.runMetadata()
 		svc.changes.publish()
 	}
 }
 
-func (svc *service) forgetMetadata(id string) {
+func (svc *service) forgetMetadata(categoryID, id string) {
 	q := &svc.metadata
-	if cancel := q.cancel[id]; cancel != nil {
+	key := metadataItemKey(categoryID, id)
+	if cancel := q.cancel[key]; cancel != nil {
 		cancel()
-		delete(q.cancel, id)
+		delete(q.cancel, key)
 	}
-	if q.discard(id) {
+	if q.discard(categoryID, id) {
 		svc.changes.publish()
 	}
 }
@@ -85,8 +89,11 @@ func (svc *service) forgetMetadata(id string) {
 func (svc *service) enqueueMetadata(job metadataJob) {
 	q := &svc.metadata
 	item := job.original
-	job.ctx, q.cancel[item.ID] = context.WithCancel(q.ctx)
-	q.record(metadataStatus{ID: item.ID, Name: item.Name, State: "pending"})
+	categoryID := metadataCategoryID(job.categoryID)
+	job.categoryID = categoryID
+	key := metadataItemKey(categoryID, item.ID)
+	job.ctx, q.cancel[key] = context.WithCancel(q.ctx)
+	q.record(metadataStatus{CategoryID: categoryID, ID: item.ID, Name: item.Name, State: "pending"})
 	q.waiting = append(q.waiting, job)
 }
 
@@ -118,12 +125,14 @@ func (svc *service) executeMetadata(job metadataJob) {
 		svc.runMetadata()
 		return
 	}
-	id := job.original.ID
-	q.cancel[id]()
-	delete(q.cancel, id)
+	key := metadataItemKey(job.categoryID, job.original.ID)
+	if stop := q.cancel[key]; stop != nil {
+		stop()
+		delete(q.cancel, key)
+	}
 	status := svc.applyMetadata(job, result)
 	if status.State == "removed" {
-		q.discard(id)
+		q.discard(job.categoryID, job.original.ID)
 	} else {
 		q.record(status)
 	}
@@ -161,13 +170,14 @@ func resolveMetadata(ctx context.Context, raw string, fields metadataFields) met
 
 func (svc *service) applyMetadata(job metadataJob, result metadataResult) metadataStatus {
 	old := job.original
-	status := metadataStatus{ID: old.ID, Name: old.Name, State: "failed", Retry: job.fields}
+	categoryID := metadataCategoryID(job.categoryID)
+	status := metadataStatus{CategoryID: categoryID, ID: old.ID, Name: old.Name, State: "failed", Retry: job.fields}
 	doc, err := svc.readCollections()
 	if err != nil {
 		status.Detail = "读取收藏失败：" + err.Error()
 		return status
 	}
-	ws, _, err := workspaceByID(doc, "url")
+	ws, wsIdx, err := workspaceByID(doc, categoryID)
 	if err != nil {
 		status.Detail = err.Error()
 		return status
@@ -178,7 +188,7 @@ func (svc *service) applyMetadata(job metadataJob, result metadataResult) metada
 		return status
 	}
 	item := &ws.Items[i]
-	if item.Target.URL != old.Target.URL || item.CreatedAtMS != old.CreatedAtMS {
+	if item.Target.Kind != "url" || item.Target.URL != old.Target.URL || item.CreatedAtMS != old.CreatedAtMS {
 		status.State = "skipped"
 		status.Detail = "网址已更改，旧结果已忽略"
 		status.Retry = metadataFields{}
@@ -188,6 +198,7 @@ func (svc *service) applyMetadata(job metadataJob, result metadataResult) metada
 	if saved {
 		item.UpdatedAtMS = time.Now().UnixMilli()
 		item.UpdatedAt = nowText()
+		doc.Categories[wsIdx] = ws
 		if err := svc.writeCollections(doc); err != nil {
 			status.State = "failed"
 			status.Detail = "保存失败：" + err.Error()

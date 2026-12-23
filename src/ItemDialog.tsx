@@ -31,11 +31,12 @@ import type {
 
 type Props = {
   assetUrl?(assetId: string): string | null
-  busy: boolean
   category: CategoryDefinition
   doc: CategoryWorkspaceView
   editing: CollectionItem | null
   form: CollectionItemFormState
+  iconLoading: boolean
+  saving: boolean
   webIconDiscovery: WebIconDiscoveryProgress
   onChangeIconDraft(icon: DesktopIcon | null): void
   onChange(form: CollectionItemFormState): void
@@ -48,6 +49,7 @@ type Props = {
   onResetIcon(): void
   onSave(): void
   onSelectIconCandidate(candidate: IconAppearanceCandidate): void
+  onTargetBlur(): void
 }
 
 export function ItemDialog(props: Props): React.ReactNode {
@@ -78,7 +80,7 @@ export function ItemDialog(props: Props): React.ReactNode {
               <ToggleButtonGroup
                 exclusive
                 size="small"
-                disabled={props.busy}
+                disabled={props.saving}
                 value={props.form.targetKind}
                 onChange={(_, value: CollectionTargetKind | null) => {
                   if (value && props.category.allowedTargetKinds.includes(value)) {
@@ -118,6 +120,7 @@ export function ItemDialog(props: Props): React.ReactNode {
               label={targetKindDef.targetLabel}
               value={props.form.target}
               onChange={event => props.onChange({ ...props.form, target: event.target.value })}
+              onBlur={props.onTargetBlur}
               placeholder={targetKindDef.targetPlaceholder}
               autoFocus
               fullWidth
@@ -125,7 +128,7 @@ export function ItemDialog(props: Props): React.ReactNode {
             {targetKindDef.pickCommand ? <Button variant="text" startIcon={<LaunchRoundedIcon />} onClick={props.onPickTarget} sx={{ minWidth: 96 }}>选择</Button> : null}
           </Stack>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25} alignItems="flex-start">
-            <FormControl variant="filled" fullWidth size="small" disabled={props.busy || Boolean(targetContainer)}>
+            <FormControl variant="filled" fullWidth size="small" disabled={props.saving || Boolean(targetContainer)}>
               <InputLabel id="folder-dialog-group-label">所属分类页</InputLabel>
               <Select
                 variant="filled"
@@ -150,8 +153,9 @@ export function ItemDialog(props: Props): React.ReactNode {
           </Stack>
           <IconAppearancePanel
             assetUrl={props.assetUrl}
-            busy={props.busy}
             icon={props.form.icon}
+            iconLoading={props.iconLoading}
+            saving={props.saving}
             seed={iconSeed}
             systemIconDisabledText={iconDisabledText}
             systemIconEnabled={canFetchIcon}
@@ -170,7 +174,7 @@ export function ItemDialog(props: Props): React.ReactNode {
           </Typography>
           <Stack direction="row" spacing={1} justifyContent="flex-end">
             <Button onClick={props.onClose}>取消</Button>
-            <Button variant="contained" onClick={props.onSave} disabled={props.busy}>{props.editing?.id ? '保存' : '添加'}</Button>
+            <Button variant="contained" onClick={props.onSave} disabled={props.saving}>{props.editing?.id ? '保存' : '添加'}</Button>
           </Stack>
         </Stack>
       </DialogContent>

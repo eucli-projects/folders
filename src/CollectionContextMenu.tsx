@@ -29,7 +29,6 @@ const COLLECTION_CONTEXT_MENU_SLOT_PROPS = {
 
 type CollectionContextMenuProps = {
   onMetadata(intent: NonNullable<MetadataIntent>): void
-  busy: boolean
   canCreateContainer: boolean
   canEdit: boolean
   doc: CategoryWorkspaceView
@@ -79,7 +78,6 @@ export function CollectionContextMenu(props: CollectionContextMenuProps): React.
     >
       {menu?.kind === 'desktop' ? (
         <DesktopBlankMenuItems
-          busy={props.busy}
           canCreateContainer={props.canCreateContainer}
           canEdit={props.canEdit}
           onCreateContainer={() => runAndClose(props.onCreateContainer)}
@@ -88,13 +86,11 @@ export function CollectionContextMenu(props: CollectionContextMenuProps): React.
         />
       ) : menu?.kind === 'container-blank' ? (
         <ContainerBlankMenuItems
-          busy={props.busy}
           canEdit={props.canEdit}
           onCreateItem={() => runAndClose(() => props.onCreateItem(menu))}
         />
       ) : menu?.kind === 'entry' ? (
         <DesktopEntryMenuItems
-          busy={props.busy}
           doc={props.doc}
           entry={menu.entry}
           groups={props.groups}
@@ -108,7 +104,6 @@ export function CollectionContextMenu(props: CollectionContextMenuProps): React.
         />
       ) : menu?.kind === 'container-item' ? (
         <ContainerItemMenuItems
-          busy={props.busy}
           container={menu.container}
           doc={props.doc}
           groups={props.groups}
@@ -122,22 +117,21 @@ export function CollectionContextMenu(props: CollectionContextMenuProps): React.
           onRemoveFromContainer={item => runAndClose(() => props.onRemoveFromContainer(item))}
         />
       ) : null}
-      {webItem?.target.kind === 'url' && <WebRefreshActions categoryId={props.doc.id} item={webItem} busy={props.busy}
+      {webItem?.target.kind === 'url' && <WebRefreshActions categoryId={props.doc.id} item={webItem}
         onMetadata={intent => runAndClose(() => props.onMetadata(intent))} />}
     </Menu>
   )
 }
 
 function DesktopBlankMenuItems(props: {
-  busy: boolean
   canCreateContainer: boolean
   canEdit: boolean
   onCreateContainer(): void
   onCreateGroup(): void
   onCreateItem(): void
 }) {
-  const actionDisabled = props.busy || !props.canEdit
-  const containerDisabled = props.busy || !props.canEdit || !props.canCreateContainer
+  const actionDisabled = !props.canEdit
+  const containerDisabled = !props.canEdit || !props.canCreateContainer
   return (
     <React.Fragment>
       <MenuItem onClick={props.onCreateItem} disabled={actionDisabled}>
@@ -157,11 +151,10 @@ function DesktopBlankMenuItems(props: {
 }
 
 function ContainerBlankMenuItems(props: {
-  busy: boolean
   canEdit: boolean
   onCreateItem(): void
 }) {
-  const actionDisabled = props.busy || !props.canEdit
+  const actionDisabled = !props.canEdit
   return (
     <MenuItem onClick={props.onCreateItem} disabled={actionDisabled}>
       <ListItemIcon><AddRoundedIcon fontSize="small" /></ListItemIcon>
@@ -171,7 +164,6 @@ function ContainerBlankMenuItems(props: {
 }
 
 function DesktopEntryMenuItems(props: {
-  busy: boolean
   doc: CategoryWorkspaceView
   entry: DesktopGridEntry
   groups: CollectionGroup[]
@@ -197,7 +189,7 @@ function DesktopEntryMenuItems(props: {
         <ListItemIcon><Inventory2RoundedIcon fontSize="small" /></ListItemIcon>
         <ListItemText>编辑收纳夹</ListItemText>
       </MenuItem> : null}
-      {item ? <ItemGroupTransferControls busy={props.busy} groups={props.groups} item={item} onCopyToGroup={props.onCopyToGroup} onMoveToGroup={props.onMoveToGroup} /> : null}
+      {item ? <ItemGroupTransferControls groups={props.groups} item={item} onCopyToGroup={props.onCopyToGroup} onMoveToGroup={props.onMoveToGroup} /> : null}
       {item ? <ItemContainerControl doc={props.doc} item={item} onMoveToContainer={props.onMoveToContainer} /> : null}
       <MenuItem onClick={() => props.onDelete(props.entry)} sx={{ color: 'error.main' }}>
         <ListItemIcon><DeleteOutlineRoundedIcon fontSize="small" color="error" /></ListItemIcon>
@@ -208,7 +200,6 @@ function DesktopEntryMenuItems(props: {
 }
 
 function ContainerItemMenuItems(props: {
-  busy: boolean
   container: CollectionContainer
   doc: CategoryWorkspaceView
   groups: CollectionGroup[]
@@ -235,7 +226,7 @@ function ContainerItemMenuItems(props: {
         <ListItemText>移出到桌面</ListItemText>
       </MenuItem>
       <ItemContainerControl doc={props.doc} item={props.item} onMoveToContainer={props.onMoveToContainer} />
-      <ItemGroupTransferControls busy={props.busy} groups={props.groups} item={props.item} onCopyToGroup={props.onCopyToGroup} onMoveToGroup={props.onMoveToGroup} />
+      <ItemGroupTransferControls groups={props.groups} item={props.item} onCopyToGroup={props.onCopyToGroup} onMoveToGroup={props.onMoveToGroup} />
       <MenuItem onClick={() => props.onDelete(props.item)} sx={{ color: 'error.main' }}>
         <ListItemIcon><DeleteOutlineRoundedIcon fontSize="small" color="error" /></ListItemIcon>
         <ListItemText>删除</ListItemText>
@@ -254,7 +245,6 @@ function ItemEditMenuItem(props: { item: CollectionItem; onEdit(item: Collection
 }
 
 function ItemGroupTransferControls(props: {
-  busy: boolean
   groups: CollectionGroup[]
   item: CollectionItem
   onCopyToGroup(item: CollectionItem, groupId: string): void
@@ -263,7 +253,7 @@ function ItemGroupTransferControls(props: {
   const targetGroups = props.groups.filter(group => group.id !== props.item.groupId)
   return (
     <Box sx={{ px: 2, py: 1, minWidth: 240, display: 'grid', gap: 1 }}>
-      <FormControl variant="filled" fullWidth size="small" disabled={props.busy || !targetGroups.length}>
+      <FormControl variant="filled" fullWidth size="small" disabled={!targetGroups.length}>
         <InputLabel id="context-move-group-label">移动到分组</InputLabel>
         <Select
           variant="filled"
@@ -275,7 +265,7 @@ function ItemGroupTransferControls(props: {
           {targetGroups.map(group => <MenuItem key={group.id} value={group.id}><ListItemIcon><DriveFileMoveRoundedIcon fontSize="small" /></ListItemIcon>{group.name}</MenuItem>)}
         </Select>
       </FormControl>
-      <FormControl variant="filled" fullWidth size="small" disabled={props.busy || !targetGroups.length}>
+      <FormControl variant="filled" fullWidth size="small" disabled={!targetGroups.length}>
         <InputLabel id="context-copy-group-label">复制到分组</InputLabel>
         <Select
           variant="filled"
@@ -327,11 +317,11 @@ function desktopEntryFromItem(item: CollectionItem): DesktopGridEntry {
   }
 }
 
-function WebRefreshActions({ categoryId, item, busy, onMetadata }: Pick<CollectionContextMenuProps, 'busy' | 'onMetadata'> & { categoryId: CollectionCategoryId; item: CollectionItem }) {
+function WebRefreshActions({ categoryId, item, onMetadata }: Pick<CollectionContextMenuProps, 'onMetadata'> & { categoryId: CollectionCategoryId; item: CollectionItem }) {
   const id = item.id
   return <>
-    <MenuItem disabled={busy} onClick={() => onMetadata({ categoryId, id })}>重新获取网页信息</MenuItem>
-    <MenuItem disabled={busy} onClick={() => onMetadata({ categoryId, id, fields: { title: true, icon: false } })}>仅更新网页名称</MenuItem>
-    <MenuItem disabled={busy} onClick={() => onMetadata({ categoryId, id, fields: { title: false, icon: true } })}>仅更新网页图标</MenuItem>
+    <MenuItem onClick={() => onMetadata({ categoryId, id })}>重新获取网页信息</MenuItem>
+    <MenuItem onClick={() => onMetadata({ categoryId, id, fields: { title: true, icon: false } })}>仅更新网页名称</MenuItem>
+    <MenuItem onClick={() => onMetadata({ categoryId, id, fields: { title: false, icon: true } })}>仅更新网页图标</MenuItem>
   </>
 }

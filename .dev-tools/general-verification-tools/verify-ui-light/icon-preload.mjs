@@ -23,7 +23,6 @@ async function seedUniqueIconInDefaultGroupStep(page, { base, itemName }) {
   await dialog.waitFor()
   await dialog.getByLabel('名称', { exact: true }).fill(itemName)
   await dialog.getByLabel('网址', { exact: true }).fill(`${base}/form`)
-  await button('获取网页图标').click()
   const avatar = dialog.locator('[aria-label^="选择作者头像"]').first()
   await avatar.waitFor()
   await avatar.click()

@@ -41,10 +41,11 @@ export async function customAndRefresh(page, { base }) {
   const dialog = page.getByRole('dialog')
   const button = name => page.getByRole('button', { name, exact: true })
   const tile = name => page.locator(`[aria-label="打开：${name}"]`).first()
+
+  // 1. Entering a URL automatically discovers icons without clicking "获取网页图标".
   await button('新增').click()
   await dialog.getByLabel('名称', { exact: true }).fill('我的专属名称')
   await dialog.getByLabel('网址', { exact: true }).fill(base + '/form')
-  await button('获取网页图标').click()
   const favicon = dialog.locator('[aria-label^="选择Favicon"]').first()
   const avatar = dialog.locator('[aria-label^="选择作者头像"]').first()
   await avatar.waitFor()
@@ -78,4 +79,34 @@ export async function customAndRefresh(page, { base }) {
     const img = document.querySelector('[aria-label="打开：表单原名"] img')
     return img && new URL(img.src).pathname === expected && img.complete && img.naturalWidth > 0
   }, automatic)
+
+  // 2. Saving while auto-discovery is still loading is never blocked; default icon loads asynchronously.
+  await button('新增').click()
+  await dialog.getByLabel('名称', { exact: true }).fill('极速直存站')
+  await dialog.getByLabel('网址', { exact: true }).fill(base + '/wait/4')
+  await dialog.locator('[data-web-icon-status="loading"]').waitFor()
+  if (!await dialog.getByRole('button', { name: '添加', exact: true }).isEnabled()) {
+    throw new Error('自动解析图标期间添加按钮被不合理禁用')
+  }
+  await dialog.getByRole('button', { name: '添加', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  const fastSaved = tile('极速直存站')
+  await fastSaved.waitFor()
+  const release = await page.request.get(base + '/release/4')
+  if (!release.ok()) throw new Error('测试站点释放 wait/4 失败')
+  await fastSaved.locator('img').waitFor()
+  await page.locator('[data-toast="metadata"]').waitFor({ state: 'detached', timeout: 5000 })
+
+  // 3. A site with no loadable icon finishes quietly without error alerts and still saves cleanly.
+  await button('新增').click()
+  await dialog.getByLabel('名称', { exact: true }).fill('无图标站点')
+  await dialog.getByLabel('网址', { exact: true }).fill(base + '/no-icon')
+  await dialog.locator('[data-web-icon-status="empty"]').waitFor()
+  if (await page.locator('[data-toast][data-kind="error"], .MuiAlert-standardError, .MuiAlert-filledError').count()) {
+    throw new Error('无图标站点自动解析不应弹出错误提示')
+  }
+  await dialog.getByRole('button', { name: '添加', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  await tile('无图标站点').waitFor()
+  await page.locator('[data-toast="metadata"]').waitFor({ state: 'detached', timeout: 12000 })
 }

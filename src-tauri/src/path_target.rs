@@ -9,7 +9,13 @@ pub(crate) struct PathTargetInfo {
 }
 
 #[tauri::command]
-pub(crate) fn inspect_path_target(path: String) -> Result<PathTargetInfo, String> {
+pub(crate) async fn inspect_path_target(path: String) -> Result<PathTargetInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || inspect_path_target_sync(path))
+        .await
+        .map_err(|_| "路径检测任务异常退出".to_string())?
+}
+
+fn inspect_path_target_sync(path: String) -> Result<PathTargetInfo, String> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
         return Err("路径不能为空".to_string());

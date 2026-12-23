@@ -33,7 +33,8 @@ const (
 )
 
 type webIconDiscoveryPayload struct {
-	URL string `json:"url"`
+	URL     string `json:"url"`
+	DelayMS int    `json:"delayMs,omitempty"`
 }
 
 type webIconDiscoveryResult struct {

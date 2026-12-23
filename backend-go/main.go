@@ -591,8 +591,13 @@ func (svc *service) dispatch(ctx context.Context, method string, params json.Raw
 	if strings.HasPrefix(method, "external.") {
 		return svc.externalRPC(method, params)
 	}
-	if method == "collections.web-icons.discover" {
+	switch method {
+	case "collections.web-icons.discover":
 		return svc.dispatchWebIconDiscovery(ctx, params, progress)
+	case "collections.assets.import":
+		return svc.dispatchAssetImport(params)
+	case "collections.items.open":
+		return svc.dispatchItemOpen(params)
 	}
 
 	svc.mu.Lock()
@@ -614,10 +619,62 @@ func (svc *service) dispatch(ctx context.Context, method string, params json.Raw
 	}
 }
 
+func (svc *service) dispatchAssetImport(params json.RawMessage) (any, error) {
+	var payload struct {
+		Kind       string `json:"kind"`
+		SourcePath string `json:"sourcePath"`
+		DataURL    string `json:"dataUrl"`
+	}
+	if err := json.Unmarshal(params, &payload); err != nil {
+		return nil, fmt.Errorf("invalid asset import payload: %w", err)
+	}
+	return svc.importAsset(payload.Kind, payload.SourcePath, payload.DataURL)
+}
+
+func (svc *service) dispatchItemOpen(params json.RawMessage) (any, error) {
+	var payload removePayload
+	if err := json.Unmarshal(params, &payload); err != nil {
+		return nil, fmt.Errorf("invalid open item payload: %w", err)
+	}
+	target, err := svc.readItemTarget(payload.CategoryID, payload.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := openCollectionTarget(target); err != nil {
+		return nil, err
+	}
+	return map[string]any{"ok": true, "target": target}, nil
+}
+
+func (svc *service) readItemTarget(categoryID string, id string) (collectionTarget, error) {
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	workspaceView, err := svc.readWorkspaceView(categoryID)
+	if err != nil {
+		return collectionTarget{}, err
+	}
+	trimmed := strings.TrimSpace(id)
+	for _, item := range workspaceView.Items {
+		if item.ID == trimmed {
+			return item.Target, nil
+		}
+	}
+	return collectionTarget{}, fmt.Errorf("item not found: %s", trimmed)
+}
+
 func (svc *service) dispatchWebIconDiscovery(ctx context.Context, params json.RawMessage, progress requestProgress) (any, error) {
 	var payload webIconDiscoveryPayload
 	if err := json.Unmarshal(params, &payload); err != nil {
 		return nil, fmt.Errorf("invalid web icon discovery payload: %w", err)
+	}
+	if delayMS := min(max(payload.DelayMS, 0), 2000); delayMS > 0 {
+		timer := time.NewTimer(time.Duration(delayMS) * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
 	}
 	return discoverWebIconsWithProgress(ctx, payload.URL, func(candidate webIconCandidate) (webIconCandidate, error) {
 		asset, err := svc.importWebIconCandidate(candidate)
@@ -663,16 +720,6 @@ func (svc *service) dispatchWorkspaceMethod(method string, params json.RawMessag
 			return nil, fmt.Errorf("invalid category order payload: %w", err)
 		}
 		return svc.saveCategoryOrderForView(payload.CategoryOrder, payload.CategoryID)
-	case "collections.assets.import":
-		var payload struct {
-			Kind       string `json:"kind"`
-			SourcePath string `json:"sourcePath"`
-			DataURL    string `json:"dataUrl"`
-		}
-		if err := json.Unmarshal(params, &payload); err != nil {
-			return nil, fmt.Errorf("invalid asset import payload: %w", err)
-		}
-		return svc.importAsset(payload.Kind, payload.SourcePath, payload.DataURL)
 	case "collections.icon.save":
 		var payload itemIconPayload
 		if err := json.Unmarshal(params, &payload); err != nil {
@@ -706,12 +753,6 @@ func (svc *service) dispatchItemMethod(method string, params json.RawMessage) (a
 			return nil, fmt.Errorf("invalid remove item payload: %w", err)
 		}
 		return svc.removeItem(payload.CategoryID, payload.ID)
-	case "collections.items.open":
-		var payload removePayload
-		if err := json.Unmarshal(params, &payload); err != nil {
-			return nil, fmt.Errorf("invalid open item payload: %w", err)
-		}
-		return svc.openItem(payload.CategoryID, payload.ID)
 	case "collections.items.move-to-group":
 		var payload itemGroupTransferPayload
 		if err := json.Unmarshal(params, &payload); err != nil {
@@ -1295,24 +1336,6 @@ func (svc *service) removeItem(categoryID string, id string) (categoryWorkspaceV
 		svc.forgetMetadata(view.ID, resolvedID)
 	}
 	return view, err
-}
-
-func (svc *service) openItem(categoryID string, id string) (map[string]any, error) {
-	workspaceView, err := svc.readWorkspaceView(categoryID)
-	if err != nil {
-		return nil, err
-	}
-	id = strings.TrimSpace(id)
-	for _, item := range workspaceView.Items {
-		if item.ID != id {
-			continue
-		}
-		if err := openCollectionTarget(item.Target); err != nil {
-			return nil, err
-		}
-		return map[string]any{"ok": true, "target": item.Target}, nil
-	}
-	return nil, fmt.Errorf("item not found: %s", id)
 }
 
 func (svc *service) moveItemToGroup(payload itemGroupTransferPayload) (categoryWorkspaceView, error) {
@@ -2122,8 +2145,6 @@ func (svc *service) importWebIconCandidate(candidate webIconCandidate) (desktopA
 	if strings.TrimSpace(candidate.DataURL) == "" {
 		return desktopAsset{}, errors.New("web icon candidate data URL is required")
 	}
-	svc.mu.Lock()
-	defer svc.mu.Unlock()
 	return svc.importAsset("icon", "", candidate.DataURL)
 }
 

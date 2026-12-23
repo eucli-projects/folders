@@ -27,7 +27,7 @@ export function MetadataPanel({ client, intent, onIntent }: Props) {
             <Typography variant="body2" color="text.secondary">{labels[row.state]}{row.detail && ` · ${row.detail}`}</Typography>
           </Box>
           {(row.retry.title || row.retry.icon) && <Button onClick={() => {
-            store.close(); onIntent({ id: row.id, fields: row.retry })
+            store.close(); onIntent({ categoryId: row.categoryId, id: row.id, fields: row.retry })
           }}>重试</Button>}
         </Stack>)}
       </DialogContent>

@@ -1,13 +1,12 @@
-import type { CategoryWorkspace, CategoryWorkspaceView, CollectionCategoryId, CollectionItem, CollectionItemFormState, CollectionsDoc, ContainerFormState, FoldersUiState, FwLaunchInfo, GroupFormState, CollectionViewCategoryId } from './types'
+import type { CategoryWorkspace, CategoryWorkspaceView, CollectionCategoryId, CollectionItem, CollectionItemFormState, CollectionsDoc, CollectionTargetKind, ContainerFormState, FoldersUiState, FwLaunchInfo, GroupFormState } from './types'
 import { DEFAULT_DESKTOP_ICON_LAYOUT } from './folder-grid/iconLayout'
 import { emptyIconAppearanceState, iconAppearanceStateForItem } from './iconAppearanceModel'
-import { ALL_VIEW_CATEGORY_ID, DEFAULT_VIEW_CATEGORY_ORDER, itemTargetValue } from './categoryRegistry'
+import { ALL_CATEGORY_ID, DEFAULT_CATEGORY_ORDER, itemTargetValue } from './categoryRegistry'
 
 export { deriveNameFromTarget } from './targetNaming'
 
 export const DEFAULT_GROUP_ID = 'default'
-export const DEFAULT_DATA_CATEGORY_ID: CollectionCategoryId = 'folder'
-export const DEFAULT_VIEW_CATEGORY_ID: CollectionViewCategoryId = ALL_VIEW_CATEGORY_ID
+export const DEFAULT_VIEW_CATEGORY_ID: CollectionCategoryId = ALL_CATEGORY_ID
 export const DEFAULT_UI_STATE: FoldersUiState = {
   activeCategoryId: DEFAULT_VIEW_CATEGORY_ID,
   groupIdByCategory: { all: DEFAULT_GROUP_ID, folder: DEFAULT_GROUP_ID, url: DEFAULT_GROUP_ID, file: DEFAULT_GROUP_ID },
@@ -17,10 +16,15 @@ export const DEFAULT_LAUNCH_INFO: FwLaunchInfo = { launched: false, standalone: 
 
 export const DEFAULT_DOC: CollectionsDoc = {
   schemaVersion: 1,
-  dataVersion: 10,
-  activeCategoryId: DEFAULT_DATA_CATEGORY_ID,
-  categoryOrder: DEFAULT_VIEW_CATEGORY_ORDER,
-  categories: [createDefaultWorkspace('folder'), createDefaultWorkspace('url'), createDefaultWorkspace('file')],
+  dataVersion: 12,
+  activeCategoryId: DEFAULT_VIEW_CATEGORY_ID,
+  categoryOrder: DEFAULT_CATEGORY_ORDER,
+  categories: [
+    createDefaultWorkspace('all', '全部'),
+    createDefaultWorkspace('folder'),
+    createDefaultWorkspace('url'),
+    createDefaultWorkspace('file'),
+  ],
   uiState: DEFAULT_UI_STATE,
   updatedAt: '',
 }
@@ -37,7 +41,7 @@ export const EMPTY_ITEM_FORM: CollectionItemFormState = createEmptyItemForm()
 export const EMPTY_GROUP_FORM: GroupFormState = { id: '', name: '' }
 export const EMPTY_CONTAINER_FORM: ContainerFormState = { id: '', name: '' }
 
-export function createDefaultWorkspace(id: CollectionViewCategoryId, groupName = '默认'): CategoryWorkspace {
+export function createDefaultWorkspace(id: CollectionCategoryId, groupName = '默认'): CategoryWorkspace {
   return {
     id,
     groups: [{ id: DEFAULT_GROUP_ID, name: groupName }],
@@ -47,12 +51,12 @@ export function createDefaultWorkspace(id: CollectionViewCategoryId, groupName =
   }
 }
 
-export function createEmptyItemForm(groupId = DEFAULT_GROUP_ID): CollectionItemFormState {
-  return { name: '', target: '', groupId, newGroupName: '', icon: emptyIconAppearanceState() }
+export function createEmptyItemForm(groupId = DEFAULT_GROUP_ID, targetKind: CollectionTargetKind = 'folder'): CollectionItemFormState {
+  return { targetKind, name: '', target: '', groupId, newGroupName: '', icon: emptyIconAppearanceState() }
 }
 
 export function itemFormFromItem(item: CollectionItem): CollectionItemFormState {
-  return { name: item.name, target: itemTargetValue(item), groupId: item.groupId, newGroupName: '', icon: iconAppearanceStateForItem(item) }
+  return { targetKind: item.target.kind, name: item.name, target: itemTargetValue(item), groupId: item.groupId, newGroupName: '', icon: iconAppearanceStateForItem(item) }
 }
 
 export function errorMessage(error: unknown, fallback: string): string {
@@ -73,8 +77,8 @@ export function createGroupID(): string {
   return `group-${timePart}-${randomPart}`
 }
 
-export function itemTemplate(categoryId: CollectionCategoryId, groupId: string, containerId?: string): CollectionItem {
-  const target = categoryId === 'url' ? { kind: 'url' as const, url: '' } : { kind: categoryId, path: '' }
+export function itemTemplate(targetKind: CollectionTargetKind, groupId: string, containerId?: string): CollectionItem {
+  const target = targetKind === 'url' ? { kind: 'url' as const, url: '' } : { kind: targetKind, path: '' }
   return { id: '', name: '', target, groupId, containerId, pageOrder: 0, createdAt: '', updatedAt: '', createdAtMs: 0, updatedAtMs: 0 }
 }
 

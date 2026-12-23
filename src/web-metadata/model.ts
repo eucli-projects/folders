@@ -1,6 +1,9 @@
+import type { CollectionCategoryId } from '../types'
+
 export type Fields = { title: boolean; icon: boolean }
-export type MetadataIntent = { id?: string; fields?: Fields } | null
+export type MetadataIntent = { categoryId?: CollectionCategoryId; id?: string; fields?: Fields } | null
 export type Plan = {
+  categoryId?: CollectionCategoryId
   id: string
   name: string
   group: string
@@ -10,6 +13,7 @@ export type Plan = {
   version: string
 }
 export type Progress = {
+  categoryId?: CollectionCategoryId
   id: string
   name: string
   state: 'pending' | 'done' | 'partial' | 'failed' | 'skipped'

@@ -1,17 +1,15 @@
-import FolderRoundedIcon from '@mui/icons-material/FolderRounded'
 import AppsRoundedIcon from '@mui/icons-material/AppsRounded'
+import FolderRoundedIcon from '@mui/icons-material/FolderRounded'
 import InsertDriveFileRoundedIcon from '@mui/icons-material/InsertDriveFileRounded'
 import LinkRoundedIcon from '@mui/icons-material/LinkRounded'
 import type { SvgIconComponent } from '@mui/icons-material'
-import type { CollectionCategoryId, CollectionItem, CollectionTarget, CollectionViewCategoryId } from './types'
+import type { CollectionCategoryId, CollectionItem, CollectionTarget, CollectionTargetKind } from './types'
 
-export type CategoryDefinition = {
-  id: CollectionCategoryId
+export type TargetKindDefinition = {
+  id: CollectionTargetKind
   label: string
   singularLabel: string
   addLabel: string
-  emptyTitle: string
-  emptyDescription: string
   targetLabel: string
   targetPlaceholder: string
   pickCommand?: 'pick_folder_path' | 'pick_file_path'
@@ -23,14 +21,12 @@ export type CategoryDefinition = {
   validateTarget(value: string): string | null
 }
 
-export const CATEGORY_DEFINITIONS: CategoryDefinition[] = [
+export const TARGET_KIND_DEFINITIONS: TargetKindDefinition[] = [
   {
     id: 'folder',
     label: '文件夹',
     singularLabel: '文件夹',
     addLabel: '添加文件夹',
-    emptyTitle: '暂无收藏文件夹',
-    emptyDescription: '添加常用目录后，可以从这里一键打开、分组管理和快速搜索。',
     targetLabel: '路径',
     targetPlaceholder: '选择或粘贴文件夹绝对路径',
     pickCommand: 'pick_folder_path',
@@ -46,8 +42,6 @@ export const CATEGORY_DEFINITIONS: CategoryDefinition[] = [
     label: '网址',
     singularLabel: '网址',
     addLabel: '添加网址',
-    emptyTitle: '暂无收藏网址',
-    emptyDescription: '添加常用网站后，可以从这里按场景分组，一键用默认浏览器打开。',
     targetLabel: '网址',
     targetPlaceholder: '粘贴 https://example.com',
     pickError: '选择网址失败',
@@ -71,8 +65,6 @@ export const CATEGORY_DEFINITIONS: CategoryDefinition[] = [
     label: '文件',
     singularLabel: '文件',
     addLabel: '添加文件',
-    emptyTitle: '暂无收藏文件',
-    emptyDescription: '添加常用文件后，可以从这里按场景分组，并用系统默认应用打开。',
     targetLabel: '路径',
     targetPlaceholder: '选择或粘贴文件绝对路径',
     pickCommand: 'pick_file_path',
@@ -85,27 +77,87 @@ export const CATEGORY_DEFINITIONS: CategoryDefinition[] = [
   },
 ]
 
-export type ViewCategoryDefinition = Omit<Pick<CategoryDefinition, 'id' | 'label' | 'singularLabel' | 'emptyTitle' | 'emptyDescription' | 'icon'>, 'id'> & {
-  id: CollectionViewCategoryId
-  aggregate: boolean
+export type CategoryDefinition = {
+  id: CollectionCategoryId
+  label: string
+  singularLabel: string
+  addLabel: string
+  emptyTitle: string
+  emptyDescription: string
+  icon: SvgIconComponent
+  allowedTargetKinds: readonly CollectionTargetKind[]
+  supportsImportFromOtherCategories: boolean
+  supportsWebMetadataBatch: boolean
 }
 
-export const ALL_VIEW_CATEGORY_ID = 'all' as const
-export const ALL_VIEW_CATEGORY: ViewCategoryDefinition = {
-  id: ALL_VIEW_CATEGORY_ID,
-  label: '全部',
-  singularLabel: '图标',
-  emptyTitle: '暂无全部图标',
-  emptyDescription: '点击顶部“选择图标”，从文件夹、网址和文件分类里挑选要汇总展示的图标。',
-  icon: AppsRoundedIcon,
-  aggregate: true,
-}
+export type ViewCategoryDefinition = CategoryDefinition
+
+export const ALL_CATEGORY_ID = 'all' as const
+export const ALL_VIEW_CATEGORY_ID = ALL_CATEGORY_ID
+
+export const CATEGORY_DEFINITIONS: CategoryDefinition[] = [
+  {
+    id: ALL_CATEGORY_ID,
+    label: '全部',
+    singularLabel: '收藏',
+    addLabel: '添加收藏',
+    emptyTitle: '暂无全部收藏',
+    emptyDescription: '可以直接新增文件夹、网址或文件，也可以点击顶部“选择图标”从其他分类快速导入。',
+    icon: AppsRoundedIcon,
+    allowedTargetKinds: ['folder', 'url', 'file'],
+    supportsImportFromOtherCategories: true,
+    supportsWebMetadataBatch: true,
+  },
+  {
+    id: 'folder',
+    label: '文件夹',
+    singularLabel: '文件夹',
+    addLabel: '添加文件夹',
+    emptyTitle: '暂无收藏文件夹',
+    emptyDescription: '添加常用目录后，可以从这里一键打开、分组管理和快速搜索。',
+    icon: FolderRoundedIcon,
+    allowedTargetKinds: ['folder'],
+    supportsImportFromOtherCategories: false,
+    supportsWebMetadataBatch: false,
+  },
+  {
+    id: 'url',
+    label: '网址',
+    singularLabel: '网址',
+    addLabel: '添加网址',
+    emptyTitle: '暂无收藏网址',
+    emptyDescription: '添加常用网站后，可以从这里按场景分组，一键用默认浏览器打开。',
+    icon: LinkRoundedIcon,
+    allowedTargetKinds: ['url'],
+    supportsImportFromOtherCategories: false,
+    supportsWebMetadataBatch: true,
+  },
+  {
+    id: 'file',
+    label: '文件',
+    singularLabel: '文件',
+    addLabel: '添加文件',
+    emptyTitle: '暂无收藏文件',
+    emptyDescription: '添加常用文件后，可以从这里按场景分组，并用系统默认应用打开。',
+    icon: InsertDriveFileRoundedIcon,
+    allowedTargetKinds: ['file'],
+    supportsImportFromOtherCategories: false,
+    supportsWebMetadataBatch: false,
+  },
+]
 
 export const DEFAULT_CATEGORY_ORDER: CollectionCategoryId[] = CATEGORY_DEFINITIONS.map(category => category.id)
-export const DEFAULT_VIEW_CATEGORY_ORDER: CollectionViewCategoryId[] = [ALL_VIEW_CATEGORY_ID, ...DEFAULT_CATEGORY_ORDER]
+export const DEFAULT_VIEW_CATEGORY_ORDER: CollectionCategoryId[] = DEFAULT_CATEGORY_ORDER
 
+const TARGET_KIND_BY_ID = new Map(TARGET_KIND_DEFINITIONS.map(kind => [kind.id, kind]))
 const CATEGORY_BY_ID = new Map(CATEGORY_DEFINITIONS.map(category => [category.id, category]))
-const VIEW_CATEGORY_IDS = new Set<CollectionViewCategoryId>(DEFAULT_VIEW_CATEGORY_ORDER)
+const CATEGORY_IDS = new Set<CollectionCategoryId>(DEFAULT_CATEGORY_ORDER)
+
+export function targetKindDefinition(kind: CollectionTargetKind): TargetKindDefinition {
+  const definition = TARGET_KIND_BY_ID.get(kind)
+  if (!definition) throw new Error(`unknown collection target kind: ${kind}`)
+  return definition
+}
 
 export function categoryDefinition(id: CollectionCategoryId): CategoryDefinition {
   const definition = CATEGORY_BY_ID.get(id)
@@ -113,23 +165,25 @@ export function categoryDefinition(id: CollectionCategoryId): CategoryDefinition
   return definition
 }
 
-export function viewCategoryDefinition(id: CollectionViewCategoryId): ViewCategoryDefinition {
-  if (id === ALL_VIEW_CATEGORY_ID) return ALL_VIEW_CATEGORY
-  const category = categoryDefinition(id)
-  return { ...category, aggregate: false }
+export function viewCategoryDefinition(id: CollectionCategoryId): CategoryDefinition {
+  return categoryDefinition(id)
 }
 
-export function orderedViewCategoryDefinitions(order: CollectionViewCategoryId[]): ViewCategoryDefinition[] {
-  const seen = new Set<CollectionViewCategoryId>()
-  if (order.length !== DEFAULT_VIEW_CATEGORY_ORDER.length) throw new Error('view category order length is invalid')
+export function categoryAllowsTargetKind(categoryId: CollectionCategoryId, targetKind: CollectionTargetKind): boolean {
+  return categoryDefinition(categoryId).allowedTargetKinds.includes(targetKind)
+}
+
+export function orderedViewCategoryDefinitions(order: CollectionCategoryId[]): CategoryDefinition[] {
+  const seen = new Set<CollectionCategoryId>()
+  if (order.length !== DEFAULT_CATEGORY_ORDER.length) throw new Error('view category order length is invalid')
   return order.map(id => {
-    if (!VIEW_CATEGORY_IDS.has(id) || seen.has(id)) throw new Error(`view category order contains invalid category: ${id}`)
+    if (!CATEGORY_IDS.has(id) || seen.has(id)) throw new Error(`view category order contains invalid category: ${id}`)
     seen.add(id)
-    return viewCategoryDefinition(id)
+    return categoryDefinition(id)
   })
 }
 
-export function moveViewCategoryOrder(order: CollectionViewCategoryId[], categoryId: CollectionViewCategoryId, direction: -1 | 1): CollectionViewCategoryId[] {
+export function moveViewCategoryOrder(order: CollectionCategoryId[], categoryId: CollectionCategoryId, direction: -1 | 1): CollectionCategoryId[] {
   const index = order.indexOf(categoryId)
   const targetIndex = index + direction
   if (index < 0 || targetIndex < 0 || targetIndex >= order.length) return order
@@ -140,5 +194,5 @@ export function moveViewCategoryOrder(order: CollectionViewCategoryId[], categor
 }
 
 export function itemTargetValue(item: CollectionItem): string {
-  return categoryDefinition(item.target.kind).targetValue(item)
+  return targetKindDefinition(item.target.kind).targetValue(item)
 }

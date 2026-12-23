@@ -1,4 +1,4 @@
-import type { CollectionCategoryId } from './types'
+import type { CollectionTargetKind } from './types'
 import { deriveNameFromHttpUrl, deriveNameFromPath } from './targetNaming'
 
 export type ParsedClipboardTextTarget =
@@ -12,7 +12,7 @@ export type ClipboardPathInspection = {
 }
 
 export type ResolvedClipboardTextTarget = {
-  categoryId: CollectionCategoryId
+  categoryId: CollectionTargetKind
   target: string
   name: string
 }

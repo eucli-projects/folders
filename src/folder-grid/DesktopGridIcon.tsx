@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { Box, ButtonBase, Typography } from '@mui/material'
-import { categoryDefinition } from '../categoryRegistry'
+import { categoryDefinition, targetKindDefinition } from '../categoryRegistry'
 import type { CategoryWorkspace, DesktopGridEntry } from '../types'
 import { CollectionItemIconTile } from './CollectionItemIconTile'
 import { DesktopIconVisual } from './DesktopIconVisual'
@@ -24,7 +24,9 @@ type Props = {
 export function DesktopGridIcon(props: Props): React.ReactNode {
   if (props.entry.kind === 'item') {
     if (!props.entry.item) throw new Error(`desktop item entry missing item: ${props.entry.id}`)
-    const sourceCategory = props.entry.item.sourceCategoryId ? categoryDefinition(props.entry.item.sourceCategoryId) : null
+    const targetKindBadge = categoryDefinition(props.workspace.id).allowedTargetKinds.length > 1
+      ? targetKindDefinition(props.entry.item.target.kind)
+      : null
     return (
       <CollectionItemIconTile
         assetUrl={props.assetUrl}
@@ -32,7 +34,7 @@ export function DesktopGridIcon(props: Props): React.ReactNode {
         item={props.entry.item}
         metrics={props.metrics}
         selected={props.selected}
-        sourceCategory={sourceCategory}
+        sourceCategory={targetKindBadge}
         variant="desktop"
         onContextMenu={props.onContextMenu}
         onOpen={props.onOpen}

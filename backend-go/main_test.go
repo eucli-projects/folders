@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,7 +12,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestServiceCreatesCollectionsDataFiles(t *testing.T) {
@@ -1164,6 +1168,126 @@ func TestWebIconDiscoveryProgressReturnsStoredAssets(t *testing.T) {
 	}
 	if result.Candidates[0].AssetID == "" || result.Candidates[0].DataURL != "" {
 		t.Fatalf("expected final web icon candidate to reference stored asset only, got %#v", result.Candidates[0])
+	}
+}
+
+func TestWebIconDiscoveryStreamsFastCandidatesWhileSlowCandidateBlocks(t *testing.T) {
+	tabSVG := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#237e55"/></svg>`)
+	slowSVG := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="28" fill="#0ea5e9"/></svg>`)
+	avatarSVG := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><polygon points="32,4 60,60 4,60" fill="#d66b27"/></svg>`)
+	slowGate := make(chan struct{})
+	var releaseSlow sync.Once
+	unlockSlow := func() { releaseSlow.Do(func() { close(slowGate) }) }
+	t.Cleanup(unlockSlow)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprintf(w, `<html><head><link rel="icon" href="/tab.svg"></head><body><img class="site-logo" src="/slow-logo.svg"><img class="channel-avatar" src="/fast-avatar.svg"></body></html>`)
+		case "/tab.svg":
+			w.Header().Set("Content-Type", "image/svg+xml")
+			_, _ = w.Write(tabSVG)
+		case "/fast-avatar.svg":
+			w.Header().Set("Content-Type", "image/svg+xml")
+			_, _ = w.Write(avatarSVG)
+		case "/slow-logo.svg":
+			select {
+			case <-slowGate:
+			case <-r.Context().Done():
+				return
+			}
+			w.Header().Set("Content-Type", "image/svg+xml")
+			_, _ = w.Write(slowSVG)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	progressCandidates := []webIconCandidate{}
+	avatarArrivedWhileSlowBlocked := false
+	result, err := discoverWebIconsWithProgress(context.Background(), server.URL, func(candidate webIconCandidate) (webIconCandidate, error) {
+		progressCandidates = append(progressCandidates, candidate)
+		if candidate.Source == "avatar" {
+			avatarArrivedWhileSlowBlocked = true
+			unlockSlow()
+		}
+		return candidate, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !avatarArrivedWhileSlowBlocked {
+		t.Fatal("expected fast avatar candidate to stream while slower logo candidate was blocked")
+	}
+	if len(result.Candidates) != 3 {
+		t.Fatalf("expected 3 candidates, got %#v", result.Candidates)
+	}
+	if result.Candidates[0].Source != "html" {
+		t.Fatalf("expected tab icon first, got %#v", result.Candidates)
+	}
+	if len(progressCandidates) != len(result.Candidates) {
+		t.Fatalf("progress count %d != final count %d", len(progressCandidates), len(result.Candidates))
+	}
+	for i, candidate := range result.Candidates {
+		if progressCandidates[i].ID != candidate.ID {
+			t.Fatalf("progress order mismatch at %d: %#v vs %#v", i, progressCandidates, result.Candidates)
+		}
+	}
+}
+
+func TestDispatchWebIconDiscoveryCancelsDuringDelayWithoutHTTPRequest(t *testing.T) {
+	svc := readyService(t)
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+
+	params, err := json.Marshal(webIconDiscoveryPayload{URL: server.URL, DelayMS: 500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	_, err = svc.dispatch(ctx, "collections.web-icons.discover", params, nil)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context deadline exceeded during delay, got %v", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("expected 0 HTTP requests when canceled during delay, got %d", hits.Load())
+	}
+}
+
+func TestDispatchAssetImportRunsWithoutHoldingServiceLock(t *testing.T) {
+	svc := readyService(t)
+	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(mustTinyPNG(t))
+	params, err := json.Marshal(map[string]string{
+		"kind":    "icon",
+		"dataUrl": dataURL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	svc.mu.Lock()
+	done := make(chan error, 1)
+	go func() {
+		_, callErr := svc.dispatch(context.Background(), "collections.assets.import", params, nil)
+		done <- callErr
+	}()
+
+	select {
+	case callErr := <-done:
+		svc.mu.Unlock()
+		if callErr != nil {
+			t.Fatalf("expected asset import to succeed without service lock: %v", callErr)
+		}
+	case <-time.After(2 * time.Second):
+		svc.mu.Unlock()
+		t.Fatal("collections.assets.import blocked waiting for svc.mu")
 	}
 }
 

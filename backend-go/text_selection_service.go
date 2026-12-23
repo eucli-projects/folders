@@ -534,7 +534,7 @@ func resolveDependencyCategoryID(args map[string]any) (string, error) {
 			map[string]string{"categoryId": "片区不能为空"},
 		)
 	}
-	categoryID := normalizeCategoryID(trimmed)
+	categoryID := normalizeTargetKind(trimmed)
 	if categoryID == "" {
 		return "", newTextSelectionError(
 			http.StatusBadRequest,
@@ -624,7 +624,7 @@ func parseAddCollectionArguments(args map[string]any) (parsedAddCollectionArgs, 
 	if err != nil {
 		return parsedAddCollectionArgs{}, err
 	}
-	categoryID := normalizeCategoryID(categoryRaw)
+	categoryID := normalizeTargetKind(categoryRaw)
 	if categoryID == "" {
 		return parsedAddCollectionArgs{}, newTextSelectionError(
 			http.StatusBadRequest,
@@ -740,7 +740,7 @@ func formatAddCollectionSuccessText(categoryID, groupID string, groups []collect
 }
 
 func categoryDisplayLabel(categoryID string) string {
-	switch normalizeCategoryID(categoryID) {
+	switch normalizeTargetKind(categoryID) {
 	case "folder":
 		return "文件夹"
 	case "url":

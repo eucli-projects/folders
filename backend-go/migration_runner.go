@@ -152,6 +152,7 @@ func registeredMigrations() []dataMigration {
 		uiStateMigration(),
 		allViewGroupsMigration(),
 		allViewContainersMigration(),
+		isomorphicAllCategoryMigration(),
 	}
 }
 

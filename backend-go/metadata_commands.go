@@ -19,13 +19,14 @@ const (
 )
 
 type metadataPlan struct {
-	ID        string         `json:"id"`
-	URL       string         `json:"url"`
-	Name      string         `json:"name"`
-	Group     string         `json:"group"`
-	Fields    metadataFields `json:"fields"`
-	Ambiguous bool           `json:"ambiguous"`
-	Version   string         `json:"version"`
+	CategoryID string         `json:"categoryId,omitempty"`
+	ID         string         `json:"id"`
+	URL        string         `json:"url"`
+	Name       string         `json:"name"`
+	Group      string         `json:"group"`
+	Fields     metadataFields `json:"fields"`
+	Ambiguous  bool           `json:"ambiguous"`
+	Version    string         `json:"version"`
 }
 
 type metadataSelection struct {
@@ -35,9 +36,21 @@ type metadataSelection struct {
 }
 
 type metadataRequest struct {
-	Revision  uint64              `json:"revision"`
-	ID        string              `json:"id"`
-	Selection []metadataSelection `json:"selection"`
+	CategoryID string              `json:"categoryId,omitempty"`
+	Revision   uint64              `json:"revision"`
+	ID         string              `json:"id"`
+	Selection  []metadataSelection `json:"selection"`
+}
+
+func metadataCategoryID(raw string) string {
+	if cat := normalizeCategoryID(raw); cat != "" {
+		return cat
+	}
+	return "url"
+}
+
+func metadataItemKey(categoryID, id string) string {
+	return metadataCategoryID(categoryID) + ":" + strings.TrimSpace(id)
 }
 
 func metadataVersion(item collectionItem) string {
@@ -54,10 +67,21 @@ func oldDefaultName(item collectionItem) bool {
 	return strings.EqualFold(item.Name, u.Host) || strings.EqualFold(item.Name, strings.TrimPrefix(u.Hostname(), "www.")) || item.Name == item.Target.URL
 }
 
-func planWebItem(item collectionItem, group string, explicit bool) metadataPlan {
+func planWebItem(categoryID string, item collectionItem, group string, explicit bool) metadataPlan {
 	legacy := item.WebNameSource == "" && oldDefaultName(item)
-	return metadataPlan{ID: item.ID, URL: item.Target.URL, Name: item.Name, Group: group, Version: metadataVersion(item), Ambiguous: legacy && !explicit,
-		Fields: metadataFields{Title: explicit || legacy || item.WebNameSource == webDomain, Icon: explicit || item.Icon == nil && item.WebIconSource != webManual}}
+	return metadataPlan{
+		CategoryID: categoryID,
+		ID:         item.ID,
+		URL:        item.Target.URL,
+		Name:       item.Name,
+		Group:      group,
+		Version:    metadataVersion(item),
+		Ambiguous:  legacy && !explicit,
+		Fields: metadataFields{
+			Title: explicit || legacy || item.WebNameSource == webDomain,
+			Icon:  explicit || item.Icon == nil && item.WebIconSource != webManual,
+		},
+	}
 }
 
 func (svc *service) metadataRPC(method string, params json.RawMessage) (any, error) {
@@ -79,7 +103,8 @@ func (svc *service) metadataRPC(method string, params json.RawMessage) (any, err
 	if err != nil {
 		return nil, err
 	}
-	ws, _, err := workspaceByID(doc, "url")
+	categoryID := metadataCategoryID(req.CategoryID)
+	ws, _, err := workspaceByID(doc, categoryID)
 	if err != nil {
 		return nil, err
 	}
@@ -100,16 +125,19 @@ func (q *metadataQueue) preview(ws categoryWorkspace, id string) ([]metadataPlan
 	}
 	result := []metadataPlan{}
 	for _, item := range ws.Items {
+		if item.Target.Kind != "url" {
+			continue
+		}
 		if id != "" && id != item.ID {
 			continue
 		}
-		if q.statuses[item.ID].State == "pending" {
+		if q.statuses[metadataItemKey(ws.ID, item.ID)].State == "pending" {
 			if id != "" {
 				return nil, errors.New("该网址正在获取信息")
 			}
 			continue
 		}
-		plan := planWebItem(item, groups[item.GroupID], id != "")
+		plan := planWebItem(ws.ID, item, groups[item.GroupID], id != "")
 		if !plan.Fields.empty() {
 			result = append(result, plan)
 		}
@@ -134,7 +162,9 @@ func (svc *service) scheduleSelection(ws categoryWorkspace, req metadataRequest)
 	}
 	sources := map[string]collectionItem{}
 	for _, item := range ws.Items {
-		sources[item.ID] = item
+		if item.Target.Kind == "url" {
+			sources[item.ID] = item
+		}
 	}
 	jobs := make([]metadataJob, 0, len(req.Selection))
 	ids := make([]string, 0, len(req.Selection))
@@ -148,7 +178,7 @@ func (svc *service) scheduleSelection(ws categoryWorkspace, req metadataRequest)
 			return nil, errors.New("请勿覆盖受保护的名称或图标")
 		}
 		delete(byID, pick.ID)
-		jobs = append(jobs, metadataJob{original: sources[pick.ID], fields: f})
+		jobs = append(jobs, metadataJob{categoryID: ws.ID, original: sources[pick.ID], fields: f})
 		ids = append(ids, pick.ID)
 	}
 	svc.metadata.beginReport(true, time.Now())

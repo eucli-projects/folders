@@ -3,13 +3,12 @@ package main
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 	"time"
 )
 
-type copyGroupToAllResult struct {
+type copyGroupResult struct {
 	Group             collectionGroup `json:"group"`
 	CreatedGroup      bool            `json:"createdGroup"`
 	ContainersCreated int             `json:"containersCreated"`
@@ -29,7 +28,7 @@ func (svc *service) moveCollectionContainerToGroup(categoryID, containerID, targ
 }
 
 func (svc *service) moveCollectionContainerToGroupWithLayout(categoryID, containerID, targetGroupID string, opts layoutTransferOptions) (categoryWorkspaceView, error) {
-	return svc.updateViewWorkspace(categoryID, func(ws *categoryWorkspace) error {
+	return svc.updateWorkspace(categoryID, func(ws *categoryWorkspace) error {
 		containerID = strings.TrimSpace(containerID)
 		if containerID == "" {
 			return errors.New("container id is required")
@@ -59,10 +58,9 @@ func (svc *service) moveCollectionContainerToGroupWithLayout(categoryID, contain
 		ws.Containers[idx].UpdatedAtMS = now
 		ws.Containers[idx].UpdatedAt = nowStr
 		if !sameGroup {
-			present := allViewGroupKeys(ws, targetGroup)
 			ws.Containers[idx].GroupID = targetGroup
 			ws.Containers[idx].PageOrder = nextPageOrder(workspaceDoc(*ws), targetGroup)
-			ws.Items = moveContainerMembers(ws.Items, ws.ID == "all", containerID, targetGroup, present, now, nowStr)
+			moveContainerMembers(ws.Items, containerID, targetGroup, now, nowStr)
 		}
 		return nil
 	})
@@ -74,7 +72,7 @@ func (svc *service) copyCollectionContainerToGroup(categoryID, containerID, targ
 
 func (svc *service) copyCollectionContainerToGroupWithLayout(categoryID, containerID, targetGroupID string, opts layoutTransferOptions) (categoryWorkspaceView, desktopContainer, error) {
 	var created desktopContainer
-	view, err := svc.updateViewWorkspace(categoryID, func(ws *categoryWorkspace) error {
+	view, err := svc.updateWorkspace(categoryID, func(ws *categoryWorkspace) error {
 		containerID = strings.TrimSpace(containerID)
 		if containerID == "" {
 			return errors.New("container id is required")
@@ -110,23 +108,12 @@ func (svc *service) copyCollectionContainerToGroupWithLayout(categoryID, contain
 			UpdatedAtMS: now,
 		}
 		ws.Containers = append(ws.Containers, created)
-		present := allViewGroupKeys(ws, targetGroup)
 		nextOrder := nextPageOrder(workspaceDoc(*ws), targetGroup)
 		for _, item := range ws.Items {
 			if item.ContainerID != containerID {
 				continue
 			}
-			if ws.ID == "all" && present[allViewRefKey(item.SourceCategoryID, item.SourceItemID)] {
-				continue
-			}
-			clone := item
-			clone.ID = uniqueCollectionItemID(ws.Items, now)
-			clone.GroupID = targetGroup
-			clone.ContainerID = created.ID
-			clone.Layout = nil
-			clone.PageOrder = nextOrder
-			clone.CreatedAt, clone.UpdatedAt = nowStr, nowStr
-			clone.CreatedAtMS, clone.UpdatedAtMS = now, now
+			clone := cloneCollectionItemForGroup(item, ws.Items, targetGroup, created.ID, item.ContainerLayout, nextOrder, now, nowStr)
 			ws.Items = append(ws.Items, clone)
 			nextOrder++
 		}
@@ -186,7 +173,7 @@ func resolveSingleCreateSlot(ws categoryWorkspace, surface gridSurfaceKey, desir
 }
 
 func (svc *service) reorderCollectionItems(categoryID, groupID, containerID string, order []string) (categoryWorkspaceView, error) {
-	return svc.updateViewWorkspace(categoryID, func(ws *categoryWorkspace) error {
+	return svc.updateWorkspace(categoryID, func(ws *categoryWorkspace) error {
 		group, err := normalizeGroupID(groupID, ws.Groups)
 		if err != nil {
 			return err
@@ -256,66 +243,58 @@ func applyItemOrderRanks(ws *categoryWorkspace, group, containerID string, rank 
 	}
 }
 
-func (svc *service) copyGroupToAllView(sourceCategory, sourceGroupID, targetGroupID, targetGroupName string) (copyGroupToAllResult, error) {
-	return svc.copyGroupToAllViewWithOptions(sourceCategory, sourceGroupID, targetGroupID, targetGroupName, true, "auto")
-}
-
-func (svc *service) copyGroupToAllViewWithOptions(sourceCategory, sourceGroupID, targetGroupID, targetGroupName string, keepLayout bool, onConflict string) (copyGroupToAllResult, error) {
+func (svc *service) copyGroupToCategoryWithOptions(sourceCategory, sourceGroupID, targetCategory, targetGroupID, targetGroupName string, keepLayout bool, onConflict string) (copyGroupResult, error) {
 	doc, err := svc.readCollections()
 	if err != nil {
-		return copyGroupToAllResult{}, err
+		return copyGroupResult{}, err
 	}
 	srcWs, _, err := workspaceByID(doc, sourceCategory)
 	if err != nil {
-		return copyGroupToAllResult{}, err
+		return copyGroupResult{}, err
 	}
 	srcGroup, ok := findGroupByID(srcWs.Groups, sourceGroupID)
 	if !ok {
-		return copyGroupToAllResult{}, fmt.Errorf("分组不存在: %s", sourceGroupID)
+		return copyGroupResult{}, fmt.Errorf("分组不存在: %s", sourceGroupID)
 	}
-	allWs, err := buildAllCategoryWorkspace(doc)
+	dstWs, dstIdx, err := workspaceByID(doc, targetCategory)
 	if err != nil {
-		return copyGroupToAllResult{}, err
+		return copyGroupResult{}, err
 	}
-	targetGroup, createdGroup, err := resolveOrCreateAllGroup(&allWs, targetGroupID, firstNonEmpty(targetGroupName, srcGroup.Name))
+	targetGroup, createdGroup, err := resolveOrCreateTargetGroup(&dstWs, targetGroupID, firstNonEmpty(targetGroupName, srcGroup.Name))
 	if err != nil {
-		return copyGroupToAllResult{}, err
+		return copyGroupResult{}, err
+	}
+	if srcWs.ID == dstWs.ID && srcGroup.ID == targetGroup.ID {
+		return copyGroupResult{}, errors.New("target group must be different")
 	}
 	policy := firstNonEmpty(onConflict, "auto")
-	result := copyGroupToAllResult{Group: targetGroup, CreatedGroup: createdGroup}
-	containerMap, cCreated, cReused, err := mirrorContainersToAllGroup(&allWs, srcWs, srcGroup.ID, targetGroup.ID, keepLayout, policy)
+	result := copyGroupResult{Group: targetGroup, CreatedGroup: createdGroup}
+	containerMap, cCreated, cReused, err := copyContainersToGroup(&dstWs, srcWs, srcGroup.ID, targetGroup.ID, keepLayout, policy)
 	if err != nil {
-		return copyGroupToAllResult{}, err
+		return copyGroupResult{}, err
 	}
 	result.ContainersCreated, result.ContainersReused = cCreated, cReused
-	added, skipped, err := mirrorItemsToAllGroup(&allWs, srcWs, srcGroup.ID, targetGroup.ID, containerMap, keepLayout, policy)
+	added, err := copyItemsToGroup(&dstWs, srcWs, srcGroup.ID, targetGroup.ID, containerMap, keepLayout, policy)
 	if err != nil {
-		return copyGroupToAllResult{}, err
+		return copyGroupResult{}, err
 	}
-	result.ItemsAdded, result.ItemsSkipped = added, skipped
-	refs := make([]allViewItemReference, 0, len(allWs.Items))
-	for _, item := range allWs.Items {
-		refs = append(refs, allViewItemReference{
-			GroupID: item.GroupID, CategoryID: item.SourceCategoryID, ItemID: item.SourceItemID,
-			ContainerID: item.ContainerID, Layout: item.Layout, ContainerLayout: item.ContainerLayout, PageOrder: item.PageOrder,
-		})
-	}
-	doc.AllView.Groups, doc.AllView.Items, doc.AllView.Containers = allWs.Groups, refs, allWs.Containers
-	if _, err := svc.commitWorkspace(doc, allWs); err != nil {
-		return copyGroupToAllResult{}, err
+	result.ItemsAdded = added
+	doc.Categories[dstIdx] = dstWs
+	if _, err := svc.commitWorkspace(doc, dstWs); err != nil {
+		return copyGroupResult{}, err
 	}
 	return result, nil
 }
 
-func resolveOrCreateAllGroup(allWs *categoryWorkspace, targetGroupID, name string) (collectionGroup, bool, error) {
+func resolveOrCreateTargetGroup(dstWs *categoryWorkspace, targetGroupID, name string) (collectionGroup, bool, error) {
 	if targetGroupID != "" {
-		g, ok := findGroupByID(allWs.Groups, targetGroupID)
+		g, ok := findGroupByID(dstWs.Groups, targetGroupID)
 		if !ok {
-			return collectionGroup{}, false, fmt.Errorf("全部分组不存在: %s", targetGroupID)
+			return collectionGroup{}, false, fmt.Errorf("目标分组不存在: %s", targetGroupID)
 		}
 		return g, false, nil
 	}
-	for _, g := range allWs.Groups {
+	for _, g := range dstWs.Groups {
 		if g.Name == name {
 			return g, false, nil
 		}
@@ -324,11 +303,11 @@ func resolveOrCreateAllGroup(allWs *categoryWorkspace, targetGroupID, name strin
 	if err != nil {
 		return collectionGroup{}, false, err
 	}
-	allWs.Groups = append(allWs.Groups, created)
+	dstWs.Groups = append(dstWs.Groups, created)
 	return created, true, nil
 }
 
-func mirrorContainersToAllGroup(allWs *categoryWorkspace, srcWs categoryWorkspace, srcGroupID, dstGroupID string, keepLayout bool, onConflict string) (map[string]string, int, int, error) {
+func copyContainersToGroup(dstWs *categoryWorkspace, srcWs categoryWorkspace, srcGroupID, dstGroupID string, keepLayout bool, onConflict string) (map[string]string, int, int, error) {
 	srcContainers := []desktopContainer{}
 	for _, c := range srcWs.Containers {
 		if c.GroupID == srcGroupID {
@@ -337,16 +316,16 @@ func mirrorContainersToAllGroup(allWs *categoryWorkspace, srcWs categoryWorkspac
 	}
 	sort.SliceStable(srcContainers, func(i, j int) bool { return srcContainers[i].PageOrder < srcContainers[j].PageOrder })
 	existingByName := map[string]string{}
-	for _, c := range allWs.Containers {
+	for _, c := range dstWs.Containers {
 		if c.GroupID == dstGroupID {
 			existingByName[c.Name] = c.ID
 		}
 	}
 	mapping := make(map[string]string, len(srcContainers))
 	now, nowStr := time.Now().UnixMilli(), nowText()
-	nextOrder := nextPageOrder(workspaceDoc(*allWs), dstGroupID)
+	nextOrder := nextPageOrder(workspaceDoc(*dstWs), dstGroupID)
 	created, reused := 0, 0
-	surface := gridSurfaceKey{categoryID: "all", groupID: dstGroupID}
+	surface := gridSurfaceKey{categoryID: dstWs.ID, groupID: dstGroupID}
 	for _, c := range srcContainers {
 		if existingID, ok := existingByName[c.Name]; ok {
 			mapping[c.ID] = existingID
@@ -356,15 +335,15 @@ func mirrorContainersToAllGroup(allWs *categoryWorkspace, srcWs categoryWorkspac
 		var layout *folderGridLayout
 		if keepLayout && c.Layout != nil {
 			layout = cloneLayoutPtr(c.Layout)
-			if err := resolveSingleCreateSlot(*allWs, surface, &layout, onConflict); err != nil {
+			if err := resolveSingleCreateSlot(*dstWs, surface, &layout, onConflict); err != nil {
 				return nil, 0, 0, err
 			}
 		}
 		nc := desktopContainer{
-			ID: uniqueContainerID(allWs.Containers, now), Name: c.Name, GroupID: dstGroupID,
+			ID: uniqueContainerID(dstWs.Containers, now), Name: c.Name, GroupID: dstGroupID,
 			PageOrder: nextOrder, Layout: layout, CreatedAt: nowStr, UpdatedAt: nowStr, CreatedAtMS: now, UpdatedAtMS: now,
 		}
-		allWs.Containers = append(allWs.Containers, nc)
+		dstWs.Containers = append(dstWs.Containers, nc)
 		existingByName[nc.Name] = nc.ID
 		mapping[c.ID] = nc.ID
 		nextOrder++
@@ -373,8 +352,7 @@ func mirrorContainersToAllGroup(allWs *categoryWorkspace, srcWs categoryWorkspac
 	return mapping, created, reused, nil
 }
 
-func mirrorItemsToAllGroup(allWs *categoryWorkspace, srcWs categoryWorkspace, srcGroupID, dstGroupID string, containerMap map[string]string, keepLayout bool, onConflict string) (int, int, error) {
-	present := allViewGroupKeys(allWs, dstGroupID)
+func copyItemsToGroup(dstWs *categoryWorkspace, srcWs categoryWorkspace, srcGroupID, dstGroupID string, containerMap map[string]string, keepLayout bool, onConflict string) (int, error) {
 	srcItems := []collectionItem{}
 	for _, item := range srcWs.Items {
 		if item.GroupID == srcGroupID {
@@ -382,54 +360,45 @@ func mirrorItemsToAllGroup(allWs *categoryWorkspace, srcWs categoryWorkspace, sr
 		}
 	}
 	sort.SliceStable(srcItems, func(i, j int) bool { return srcItems[i].PageOrder < srcItems[j].PageOrder })
-	nextOrder := nextPageOrder(workspaceDoc(*allWs), dstGroupID)
-	added, skipped := 0, 0
+	now, nowStr := time.Now().UnixMilli(), nowText()
+	nextOrder := nextPageOrder(workspaceDoc(*dstWs), dstGroupID)
+	added := 0
 	for _, item := range srcItems {
-		key := allViewRefKey(srcWs.ID, item.ID)
-		if present[key] {
-			skipped++
-			continue
+		if !isTargetKindAllowed(dstWs.ID, item.Target.Kind) {
+			return 0, fmt.Errorf("item target kind %s is not allowed in category %s", item.Target.Kind, dstWs.ID)
 		}
 		dstContainer := containerMap[item.ContainerID]
-		desktopLayout, containerLayout, err := resolveMirroredItemLayouts(*allWs, dstGroupID, dstContainer, item, keepLayout, onConflict)
+		desired, err := resolveCopiedItemLayout(*dstWs, dstGroupID, dstContainer, item, keepLayout, onConflict)
 		if err != nil {
-			return 0, 0, err
+			return 0, err
 		}
-		allWs.Items = append(allWs.Items, collectionItem{
-			GroupID: dstGroupID, SourceCategoryID: srcWs.ID, SourceItemID: item.ID,
-			ContainerID: dstContainer, Layout: desktopLayout, ContainerLayout: containerLayout, PageOrder: nextOrder,
-		})
-		present[key] = true
+		clone := cloneCollectionItemForGroup(item, dstWs.Items, dstGroupID, dstContainer, desired, nextOrder, now, nowStr)
+		dstWs.Items = append(dstWs.Items, clone)
 		nextOrder++
 		added++
 	}
-	return added, skipped, nil
+	return added, nil
 }
 
-func resolveMirroredItemLayouts(allWs categoryWorkspace, dstGroupID, dstContainer string, item collectionItem, keepLayout bool, onConflict string) (*folderGridLayout, *folderGridLayout, error) {
+func resolveCopiedItemLayout(dstWs categoryWorkspace, dstGroupID, dstContainer string, item collectionItem, keepLayout bool, onConflict string) (*folderGridLayout, error) {
 	if !keepLayout {
-		return nil, nil, nil
+		return nil, nil
 	}
+	var raw *folderGridLayout
 	if dstContainer != "" {
-		if item.ContainerLayout == nil {
-			return nil, nil, nil
-		}
-		cl := cloneLayoutPtr(item.ContainerLayout)
-		surface := gridSurfaceKey{categoryID: "all", groupID: dstGroupID, containerID: dstContainer}
-		if err := resolveSingleCreateSlot(allWs, surface, &cl, onConflict); err != nil {
-			return nil, nil, err
-		}
-		return nil, cl, nil
+		raw = item.ContainerLayout
+	} else {
+		raw = item.Layout
 	}
-	if item.Layout == nil {
-		return nil, nil, nil
+	if raw == nil {
+		return nil, nil
 	}
-	dl := cloneLayoutPtr(item.Layout)
-	surface := gridSurfaceKey{categoryID: "all", groupID: dstGroupID}
-	if err := resolveSingleCreateSlot(allWs, surface, &dl, onConflict); err != nil {
-		return nil, nil, err
+	desired := cloneLayoutPtr(raw)
+	surface := gridSurfaceKey{categoryID: dstWs.ID, groupID: dstGroupID, containerID: dstContainer}
+	if err := resolveSingleCreateSlot(dstWs, surface, &desired, onConflict); err != nil {
+		return nil, err
 	}
-	return dl, nil, nil
+	return desired, nil
 }
 
 func findContainerIndex(containers []desktopContainer, id string) int {
@@ -450,32 +419,12 @@ func findGroupByID(groups []collectionGroup, id string) (collectionGroup, bool) 
 	return collectionGroup{}, false
 }
 
-func allViewGroupKeys(ws *categoryWorkspace, groupID string) map[string]bool {
-	present := map[string]bool{}
-	if ws.ID != "all" {
-		return present
-	}
-	for _, item := range ws.Items {
-		if item.GroupID == groupID {
-			present[allViewRefKey(item.SourceCategoryID, item.SourceItemID)] = true
+func moveContainerMembers(items []collectionItem, containerID, targetGroup string, now int64, nowStr string) {
+	for i := range items {
+		if items[i].ContainerID == containerID {
+			items[i].GroupID = targetGroup
+			items[i].UpdatedAtMS = now
+			items[i].UpdatedAt = nowStr
 		}
 	}
-	return present
-}
-
-func moveContainerMembers(items []collectionItem, isAll bool, containerID, targetGroup string, present map[string]bool, now int64, nowStr string) []collectionItem {
-	kept := slices.DeleteFunc(items, func(item collectionItem) bool {
-		if item.ContainerID != containerID {
-			return false
-		}
-		return isAll && present[allViewRefKey(item.SourceCategoryID, item.SourceItemID)]
-	})
-	for i := range kept {
-		if kept[i].ContainerID == containerID {
-			kept[i].GroupID = targetGroup
-			kept[i].UpdatedAtMS = now
-			kept[i].UpdatedAt = nowStr
-		}
-	}
-	return kept
 }

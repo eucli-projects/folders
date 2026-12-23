@@ -2,52 +2,218 @@ package main
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"testing"
 )
 
-func seedAllView(t *testing.T, svc *service) allViewSelectionItem {
+func legacyV11PayloadWithAllView(t *testing.T, version int, allActiveGroup string, extraAllView func(all map[string]any)) string {
 	t.Helper()
-	added, err := svc.addItem("url", collectionItem{Name: "文档", GroupID: defaultGroupID, Target: collectionTarget{Kind: "url", URL: "https://example.com/docs"}})
+	wallpaperAsset := wallpaperAssetsDir + "/0123456789abcdef0123456789abcdef01234567.png"
+	allView := map[string]any{
+		"groups": []map[string]any{
+			{"id": "default", "name": "全部"},
+			{"id": "work", "name": "工作"},
+		},
+		"items": []map[string]any{
+			{
+				"id":              "all-url-1",
+				"categoryId":      "url",
+				"itemId":          "src-url-1",
+				"groupId":         "default",
+				"containerId":     "all-box",
+				"pageOrder":       0,
+				"containerLayout": map[string]any{"x": 1, "y": 2},
+			},
+			{
+				"id":         "all-dir-1",
+				"categoryId": "folder",
+				"itemId":     "src-dir-1",
+				"groupId":    "default",
+				"pageOrder":  1,
+				"layout":     map[string]any{"x": 3, "y": 7},
+			},
+			{
+				"id":         "all-url-work",
+				"categoryId": "url",
+				"itemId":     "src-url-1",
+				"groupId":    "work",
+				"pageOrder":  0,
+				"layout":     map[string]any{"x": 5, "y": 6},
+			},
+		},
+		"containers": []map[string]any{
+			{
+				"id":          "all-box",
+				"name":        "全部夹",
+				"groupId":     "default",
+				"pageOrder":   0,
+				"createdAt":   "2026-06-01T00:00:00Z",
+				"updatedAt":   "2026-06-01T00:00:00Z",
+				"createdAtMs": 100,
+				"updatedAtMs": 200,
+				"layout":      map[string]any{"x": 2, "y": 1},
+			},
+		},
+		"desktop": map[string]any{
+			"iconLayout": map[string]any{"rowGap": 24, "columnGap": 28, "iconScale": 0.9},
+			"wallpaper": map[string]any{
+				"activeId": "wp-all",
+				"presets": []map[string]any{
+					{"id": "wp-all", "name": "全部壁纸", "assetId": wallpaperAsset, "view": map[string]any{"x": 45, "y": 55, "scale": 1.1}},
+				},
+			},
+		},
+	}
+	if extraAllView != nil {
+		extraAllView(allView)
+	}
+	doc := map[string]any{
+		"schemaVersion":    1,
+		"dataVersion":      version,
+		"activeCategoryId": "folder",
+		"categoryOrder":    []string{"url", "all", "folder", "file"},
+		"uiState": map[string]any{
+			"activeCategoryId":  "all",
+			"groupIdByCategory": map[string]string{"all": allActiveGroup, "folder": "default", "url": "default", "file": "default"},
+			"keyboardNavOrigin": "bottom-right",
+		},
+		"categories": []map[string]any{
+			{
+				"id":     "folder",
+				"groups": []map[string]any{{"id": "default", "name": "默认"}},
+				"items": []map[string]any{
+					{
+						"id":          "src-dir-1",
+						"name":        "代码目录",
+						"target":      map[string]any{"kind": "folder", "path": `E:\Projects\App`},
+						"groupId":     "default",
+						"pageOrder":   0,
+						"createdAt":   "2026-06-01T00:00:00Z",
+						"updatedAt":   "2026-06-01T00:00:00Z",
+						"createdAtMs": 100,
+						"updatedAtMs": 200,
+						"icon":        map[string]any{"kind": "color", "color": "#8FA6B8"},
+					},
+				},
+				"containers": []map[string]any{},
+				"desktop":    map[string]any{"iconLayout": map[string]any{"rowGap": 0, "columnGap": 0, "iconScale": 0.75}},
+			},
+			{
+				"id":     "url",
+				"groups": []map[string]any{{"id": "default", "name": "默认"}},
+				"items": []map[string]any{
+					{
+						"id":            "src-url-1",
+						"name":          "文档",
+						"target":        map[string]any{"kind": "url", "url": "https://example.com/docs"},
+						"groupId":       "default",
+						"pageOrder":     0,
+						"createdAt":     "2026-06-01T00:00:00Z",
+						"updatedAt":     "2026-06-01T00:00:00Z",
+						"createdAtMs":   100,
+						"updatedAtMs":   200,
+						"webNameSource": "manual",
+					},
+				},
+				"containers": []map[string]any{},
+				"desktop":    map[string]any{"iconLayout": map[string]any{"rowGap": 0, "columnGap": 0, "iconScale": 0.75}},
+			},
+			{
+				"id":         "file",
+				"groups":     []map[string]any{{"id": "default", "name": "默认"}},
+				"items":      []map[string]any{},
+				"containers": []map[string]any{},
+				"desktop":    map[string]any{"iconLayout": map[string]any{"rowGap": 0, "columnGap": 0, "iconScale": 0.75}},
+			},
+		},
+		"allView":   allView,
+		"updatedAt": "2026-06-01T00:00:00Z",
+	}
+	raw, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref := allViewSelectionItem{CategoryID: "url", ItemID: added.Items[0].ID}
-	view, err := svc.saveAllViewSelection(defaultGroupID, []allViewSelectionItem{ref})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = svc.saveCollectionDesktopLayouts(categoryDesktopLayoutSavePayload{CategoryID: "all", GroupID: defaultGroupID, Items: []desktopLayoutPatch{{Kind: "item", ID: view.Items[0].ID, Layout: folderGridLayout{X: 3, Y: 7}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return ref
+	return string(raw)
 }
 
-func TestAllViewMigrationPreservesSelection(t *testing.T) {
-	svc := readyService(t)
-	ref := seedAllView(t, svc)
+func TestV11ToV12IsomorphicAllMigration(t *testing.T) {
+	svc := newTestService(t)
+	writeRawData(t, svc, legacyV11PayloadWithAllView(t, 11, "work", nil))
+	if err := svc.ensureReady(); err != nil {
+		t.Fatal(err)
+	}
+	assertRecoveryPackageCount(t, svc, 1)
+
+	rawDoc := readJSONMap(t, filepath.Join(svc.dataDir, dataFile))
+	if _, hasAllView := rawDoc["allView"]; hasAllView {
+		t.Fatalf("v12 data.json must not contain legacy allView field: %#v", rawDoc["allView"])
+	}
 	doc, err := svc.readCollections()
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := json.Marshal(doc)
+	if doc.DataVersion != dataVersion || len(doc.Categories) != 4 {
+		t.Fatalf("unexpected v12 doc header: version=%d categories=%d", doc.DataVersion, len(doc.Categories))
+	}
+	if doc.UIState.ActiveCategoryID != "all" || doc.UIState.GroupIDByCategory["all"] != "work" || doc.UIState.KeyboardNavOrigin != "bottom-right" {
+		t.Fatalf("uiState lost during v11->v12 migration: %+v", doc.UIState)
+	}
+
+	allView, err := svc.readWorkspaceView("all")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var legacy map[string]any
-	if err := json.Unmarshal(data, &legacy); err != nil {
+	if len(allView.Groups) != 2 || len(allView.Containers) != 1 || len(allView.Items) != 3 {
+		t.Fatalf("unexpected migrated all workspace: %+v", allView)
+	}
+	if allView.Desktop.IconLayout.RowGap != 24 || allView.Desktop.IconLayout.ColumnGap != 28 || allView.Desktop.Wallpaper == nil || allView.Desktop.Wallpaper.ActiveID != "wp-all" {
+		t.Fatalf("all desktop settings lost during migration: %+v", allView.Desktop)
+	}
+	if allView.Containers[0].ID != "all-box" || allView.Containers[0].Layout == nil || allView.Containers[0].Layout.X != 2 || allView.Containers[0].Layout.Y != 1 {
+		t.Fatalf("all container lost during migration: %+v", allView.Containers[0])
+	}
+	urlInBox := itemByID(allView, legacyAllViewItemID(allViewItemReference{GroupID: "default", CategoryID: "url", ItemID: "src-url-1"}))
+	dirDesktop := itemByID(allView, legacyAllViewItemID(allViewItemReference{GroupID: "default", CategoryID: "folder", ItemID: "src-dir-1"}))
+	urlInWork := itemByID(allView, legacyAllViewItemID(allViewItemReference{GroupID: "work", CategoryID: "url", ItemID: "src-url-1"}))
+	if urlInBox == nil || urlInBox.Target.Kind != "url" || urlInBox.Target.URL != "https://example.com/docs" || urlInBox.ContainerID != "all-box" || urlInBox.ContainerLayout == nil || urlInBox.ContainerLayout.X != 1 || urlInBox.ContainerLayout.Y != 2 {
+		t.Fatalf("migrated container url item wrong: %+v", urlInBox)
+	}
+	if dirDesktop == nil || dirDesktop.Target.Kind != "folder" || dirDesktop.Target.Path != `E:\Projects\App` || dirDesktop.Icon == nil || dirDesktop.Icon.Color != "#8FA6B8" || dirDesktop.Layout == nil || dirDesktop.Layout.X != 3 || dirDesktop.Layout.Y != 7 {
+		t.Fatalf("migrated desktop folder item wrong: %+v", dirDesktop)
+	}
+	if urlInWork == nil || urlInWork.GroupID != "work" || urlInWork.Target.URL != "https://example.com/docs" || urlInWork.Layout == nil || urlInWork.Layout.X != 5 || urlInWork.Layout.Y != 6 {
+		t.Fatalf("migrated work-group url item wrong: %+v", urlInWork)
+	}
+
+	// Deleting the original item in "url" must NOT affect the materialized independent items in "all".
+	if _, err := svc.removeItem("url", "src-url-1"); err != nil {
 		t.Fatal(err)
 	}
-	legacy["dataVersion"] = 9
-	all := legacy["allView"].(map[string]any)
-	delete(all, "groups")
-	delete(all, "containers")
-	delete(all["items"].([]any)[0].(map[string]any), "groupId")
-	data, err = json.Marshal(legacy)
+	allAfter, err := svc.readWorkspaceView("all")
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeRawData(t, svc, string(data))
+	if len(allAfter.Items) != 3 {
+		t.Fatalf("deleting source url item must not affect independent all items: %+v", allAfter.Items)
+	}
+}
+
+func TestAllViewMigrationPreservesSelection(t *testing.T) {
+	svc := newTestService(t)
+	rawV9 := legacyV11PayloadWithAllView(t, 9, "default", func(all map[string]any) {
+		delete(all, "groups")
+		delete(all, "containers")
+		all["items"] = []map[string]any{
+			{
+				"id":         "all-url-1",
+				"categoryId": "url",
+				"itemId":     "src-url-1",
+				"pageOrder":  0,
+				"layout":     map[string]any{"x": 3, "y": 7},
+			},
+		}
+	})
+	writeRawData(t, svc, rawV9)
 	if err := svc.ensureReady(); err != nil {
 		t.Fatal(err)
 	}
@@ -55,93 +221,37 @@ func TestAllViewMigrationPreservesSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(view.Groups) != 1 || len(view.Items) != 1 || len(view.Containers) != 0 || view.Items[0].GroupID != defaultGroupID || view.Items[0].SourceItemID != ref.ItemID || view.Items[0].Layout.Y != 7 {
-		t.Fatalf("lost selection: %+v", view)
+	if len(view.Groups) != 1 || len(view.Items) != 1 || len(view.Containers) != 0 ||
+		view.Items[0].GroupID != defaultGroupID || view.Items[0].Target.Kind != "url" ||
+		view.Items[0].Target.URL != "https://example.com/docs" || view.Items[0].Layout == nil || view.Items[0].Layout.Y != 7 {
+		t.Fatalf("lost selection across v9->v12 migration: %+v", view)
 	}
-	assertRecoveryPackageCount(t, svc, 2)
+	assertRecoveryPackageCount(t, svc, 3)
 }
 
-func TestAllGroupsIndependentSelectionAndLayout(t *testing.T) {
-	svc := readyService(t)
-	ref := seedAllView(t, svc)
-	view, err := svc.addCollectionGroup("all", collectionGroup{ID: "study", Name: "学习"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	state := view.UIState
-	state.GroupIDByCategory["all"] = "study"
-	if _, err = svc.saveUIState(state); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = svc.saveCollectionGroupOrder("all", []string{"study", defaultGroupID}); err != nil {
-		t.Fatal(err)
-	}
-	original := view.Items[0].ID
-	view, err = svc.copyItemToGroup(itemGroupTransferPayload{CategoryID: "all", ID: original, GroupID: "study"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(view.Items) != 2 || view.Items[1].ID == original || view.Items[1].Layout != nil || view.Groups[0].ID != "study" || view.UIState.GroupIDByCategory["all"] != "study" {
-		t.Fatalf("copy: %+v", view)
-	}
-	if _, err = svc.saveCollectionDesktopLayouts(categoryDesktopLayoutSavePayload{CategoryID: "all", GroupID: "study", Items: []desktopLayoutPatch{{Kind: "item", ID: original}}}); err == nil {
-		t.Fatal("layout crossed groups")
-	}
-	view, err = svc.saveAllViewSelection("study", []allViewSelectionItem{})
-	if err != nil || len(view.Items) != 1 || view.Items[0].Layout.X != 3 {
-		t.Fatalf("other group changed: %+v %v", view, err)
-	}
-	if _, err = svc.saveAllViewSelection("study", []allViewSelectionItem{ref, ref}); err == nil {
-		t.Fatal("duplicate accepted")
-	}
-	if _, err = svc.saveAllViewSelection("study", []allViewSelectionItem{ref}); err != nil {
-		t.Fatal(err)
-	}
-	view, err = svc.removeCollectionGroup("all", "study")
-	if err != nil || len(view.Items) != 1 || view.Items[0].Layout.Y != 7 || view.UIState.GroupIDByCategory["all"] != defaultGroupID {
-		t.Fatalf("merge: %+v %v", view, err)
-	}
-	source, err := svc.readWorkspaceView("url")
-	if err != nil || len(source.Items) != 1 || source.Items[0].GroupID != defaultGroupID {
-		t.Fatal("source changed")
-	}
-	if _, err = svc.removeItem("url", ref.ItemID); err != nil {
-		t.Fatal(err)
-	}
-	view, err = svc.readWorkspaceView("all")
-	if err != nil || len(view.Items) != 0 {
-		t.Fatal("orphan reference")
-	}
-}
-
-func TestAllViewV10ToV11MigrationAndContainers(t *testing.T) {
-	svc := readyService(t)
-	ref := seedAllView(t, svc)
-	doc, err := svc.readCollections()
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var v10 map[string]any
-	if err := json.Unmarshal(data, &v10); err != nil {
-		t.Fatal(err)
-	}
-	v10["dataVersion"] = 10
-	delete(v10["allView"].(map[string]any), "containers")
-	rawV10, err := json.Marshal(v10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeRawData(t, svc, string(rawV10))
+func TestAllViewV10ToV12MigrationAndContainers(t *testing.T) {
+	svc := newTestService(t)
+	rawV10 := legacyV11PayloadWithAllView(t, 10, "default", func(all map[string]any) {
+		delete(all, "containers")
+		all["groups"] = []map[string]any{{"id": "default", "name": "全部"}}
+		all["items"] = []map[string]any{
+			{
+				"id":         "all-url-1",
+				"categoryId": "url",
+				"itemId":     "src-url-1",
+				"groupId":    "default",
+				"pageOrder":  0,
+				"layout":     map[string]any{"x": 3, "y": 7},
+			},
+		}
+	})
+	writeRawData(t, svc, rawV10)
 	if err := svc.ensureReady(); err != nil {
 		t.Fatal(err)
 	}
-	assertRecoveryPackageCount(t, svc, 1)
+	assertRecoveryPackageCount(t, svc, 2)
 
-	// Container lifecycle inside all-view.
+	// Container lifecycle inside isomorphic "all" category.
 	view, err := svc.addCollectionContainer("all", desktopContainer{Name: "教程", GroupID: defaultGroupID})
 	if err != nil || len(view.Containers) != 1 {
 		t.Fatalf("add all container: %+v %v", view.Containers, err)
@@ -157,11 +267,6 @@ func TestAllViewV10ToV11MigrationAndContainers(t *testing.T) {
 	})
 	if err != nil || view.Items[0].ContainerLayout == nil || view.Items[0].ContainerLayout.Y != 2 {
 		t.Fatalf("place in all container: %+v %v", view.Items, err)
-	}
-	// Selection save keeps container membership intact.
-	view, err = svc.saveAllViewSelection(defaultGroupID, []allViewSelectionItem{ref})
-	if err != nil || view.Items[0].ContainerID != cid || view.Items[0].ContainerLayout.Y != 2 {
-		t.Fatalf("selection lost container: %+v %v", view.Items, err)
 	}
 	// Move container to another group in all.
 	if _, err := svc.addCollectionGroup("all", collectionGroup{ID: "res", Name: "资源"}); err != nil {
@@ -183,13 +288,105 @@ func TestAllViewV10ToV11MigrationAndContainers(t *testing.T) {
 	}
 }
 
-func TestCopyGroupToAllViewPreservesContainersAndSource(t *testing.T) {
+func TestAllCategoryFullIsomorphicCRUDImportAndIndependence(t *testing.T) {
 	svc := readyService(t)
-	urlView, err := svc.addCollectionGroup("url", collectionGroup{ID: "res", Name: "资源"})
+	// Seed items in concrete categories.
+	urlAdded, err := svc.addItem("url", collectionItem{
+		ID:      "src-url-1",
+		Name:    "原始站点",
+		GroupID: defaultGroupID,
+		Target:  collectionTarget{Kind: "url", URL: "https://example.com/old"},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = urlView
+	folderAdded, err := svc.addItem("folder", collectionItem{
+		ID:      "src-dir-1",
+		Name:    "代码目录",
+		GroupID: defaultGroupID,
+		Target:  collectionTarget{Kind: "folder", Path: `E:\Projects\App`},
+		Icon:    &desktopIcon{Kind: "color", Color: "#8FA6B8"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Read import candidates from concrete categories.
+	candidates, err := svc.readImportCandidates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(candidates) != 2 {
+		t.Fatalf("expected 2 import candidates, got %+v", candidates)
+	}
+
+	// Create mixed-kind items directly in "all".
+	view, err := svc.addItem("all", collectionItem{
+		ID:      "all-native-file",
+		Name:    "本地说明",
+		GroupID: defaultGroupID,
+		Target:  collectionTarget{Kind: "file", Path: `E:\Docs\readme.txt`},
+	})
+	if err != nil || len(view.Items) != 1 {
+		t.Fatalf("direct add in all failed: %+v %v", view, err)
+	}
+
+	// Import items from url and folder as independent copies into "all".
+	view, imported, err := svc.importCollectionItems("all", defaultGroupID, "", []importItemRef{
+		{CategoryID: "url", ItemID: urlAdded.Items[0].ID},
+		{CategoryID: "folder", ItemID: folderAdded.Items[0].ID},
+	}, layoutTransferOptions{})
+	if err != nil || len(imported) != 2 || len(view.Items) != 3 {
+		t.Fatalf("import into all failed: count=%d total=%d err=%v", len(imported), len(view.Items), err)
+	}
+
+	// Edit imported url item inside "all" (rename + change target + move to new group).
+	if _, err := svc.addCollectionGroup("all", collectionGroup{ID: "study", Name: "学习"}); err != nil {
+		t.Fatal(err)
+	}
+	editedView, err := svc.updateItemInput("all", collectionItemInput{
+		ID:      imported[0].ID,
+		Name:    "全部独立改名",
+		NameSet: true,
+		Target:  collectionTarget{Kind: "url", URL: "https://example.com/independent"},
+		GroupID: "study",
+		Icon:    &desktopIcon{Kind: "color", Color: "#8FA99B"},
+		IconSet: true,
+	})
+	if err != nil {
+		t.Fatalf("edit in all failed: %v", err)
+	}
+	edited := itemByID(editedView, imported[0].ID)
+	if edited == nil || edited.Name != "全部独立改名" || edited.GroupID != "study" || edited.Target.URL != "https://example.com/independent" {
+		t.Fatalf("unexpected edited item in all: %+v", edited)
+	}
+	// Source url item MUST remain completely unchanged!
+	srcURL, err := svc.readWorkspaceView("url")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(srcURL.Items) != 1 || srcURL.Items[0].Name != "原始站点" || srcURL.Items[0].Target.URL != "https://example.com/old" || srcURL.Items[0].Icon != nil {
+		t.Fatalf("source url item mutated after editing independent copy in all: %+v", srcURL.Items)
+	}
+
+	// Delete imported folder copy in "all" -> source folder item MUST remain intact!
+	if _, err := svc.removeItem("all", imported[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	srcFolder, err := svc.readWorkspaceView("folder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(srcFolder.Items) != 1 || srcFolder.Items[0].ID != "src-dir-1" {
+		t.Fatalf("source folder item deleted when removing copy in all: %+v", srcFolder.Items)
+	}
+}
+
+func TestCopyGroupToCategoryPreservesContainersAndSource(t *testing.T) {
+	svc := readyService(t)
+	if _, err := svc.addCollectionGroup("url", collectionGroup{ID: "res", Name: "资源"}); err != nil {
+		t.Fatal(err)
+	}
 	a1, err := svc.addItem("url", collectionItem{Name: "首页", GroupID: "res", Target: collectionTarget{Kind: "url", URL: "https://example.com/1"}})
 	if err != nil {
 		t.Fatal(err)
@@ -207,7 +404,7 @@ func TestCopyGroupToAllViewPreservesContainersAndSource(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := svc.copyGroupToAllView("url", "res", "", "")
+	res, err := svc.copyGroupToCategoryWithOptions("url", "res", "all", "", "", true, "auto")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,230 +416,28 @@ func TestCopyGroupToAllViewPreservesContainersAndSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(allView.Containers) != 1 || allView.Containers[0].Name != "教程" || allView.Containers[0].GroupID != res.Group.ID {
-		t.Fatalf("missing mirrored container: %+v", allView.Containers)
+		t.Fatalf("missing copied container: %+v", allView.Containers)
 	}
 	inBox := 0
 	for _, it := range allView.Items {
-		if it.SourceItemID == a2.Items[1].ID && it.ContainerID == allView.Containers[0].ID {
+		if it.Target.URL == "https://example.com/2" && it.ContainerID == allView.Containers[0].ID {
 			inBox++
 		}
-		if it.SourceItemID == a1.Items[0].ID && it.ContainerID != "" {
+		if it.Target.URL == "https://example.com/1" && it.ContainerID != "" {
 			t.Fatalf("desktop item unexpectedly in container: %+v", it)
 		}
 	}
 	if inBox != 1 {
-		t.Fatalf("expected tutorial item in mirrored container: %+v", allView.Items)
+		t.Fatalf("expected tutorial item in copied container: %+v", allView.Items)
 	}
-	// Idempotent second run.
-	res2, err := svc.copyGroupToAllView("url", "res", "", "")
-	if err != nil || res2.CreatedGroup || res2.ContainersReused != 1 || res2.ItemsAdded != 0 || res2.ItemsSkipped != 2 {
-		t.Fatalf("expected idempotent copy-group: %+v %v", res2, err)
+	// Second run copies into the existing group and reuses the container.
+	res2, err := svc.copyGroupToCategoryWithOptions("url", "res", "all", "", "", true, "auto")
+	if err != nil || res2.CreatedGroup || res2.ContainersReused != 1 || res2.ItemsAdded != 2 {
+		t.Fatalf("expected second copy-group to reuse group and container: %+v %v", res2, err)
 	}
 	// Source untouched.
 	srcAfter, err := svc.readWorkspaceView("url")
-	if err != nil || len(srcAfter.Groups) != 2 || len(srcAfter.Containers) != 1 || len(srcAfter.Items) != 2 {
+	if err != nil || len(srcAfter.Groups) != 2 || len(srcAfter.Containers) != 1 || len(srcAfter.Items) != 2 || a1.ID == "" {
 		t.Fatalf("source modified: %+v %v", srcAfter, err)
-	}
-}
-
-func TestAllViewItemEditUpdatesSourceAndPreservesPlacements(t *testing.T) {
-	svc := readyService(t)
-	if _, err := svc.addCollectionGroup("url", collectionGroup{ID: "res", Name: "资源"}); err != nil {
-		t.Fatal(err)
-	}
-	urlAdded, err := svc.addItem("url", collectionItem{
-		ID:      "src-url-1",
-		Name:    "原始站点",
-		GroupID: "res",
-		Target:  collectionTarget{Kind: "url", URL: "https://example.com/old"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	srcBoxView, err := svc.addCollectionContainer("url", desktopContainer{ID: "src-box", Name: "源收纳夹", GroupID: "res"})
-	if err != nil || len(srcBoxView.Containers) != 1 {
-		t.Fatalf("add src container: %v", err)
-	}
-	if _, err := svc.placeCollectionContainerItems(categoryContainerItemsPlacement{
-		CategoryID:  "url",
-		ContainerID: "src-box",
-		MovedID:     urlAdded.Items[0].ID,
-		Items:       []containerLayoutPatch{{ID: urlAdded.Items[0].ID, Layout: folderGridLayout{X: 2, Y: 1}}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := svc.addCollectionGroup("folder", collectionGroup{ID: "proj", Name: "项目"}); err != nil {
-		t.Fatal(err)
-	}
-	folderAdded, err := svc.addItem("folder", collectionItem{
-		ID:      "src-dir-1",
-		Name:    "代码目录",
-		GroupID: "proj",
-		Target:  collectionTarget{Kind: "folder", Path: "E:/Projects/App"},
-		Icon:    &desktopIcon{Kind: "color", Color: "#8FA6B8"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.saveCollectionDesktopLayouts(categoryDesktopLayoutSavePayload{
-		CategoryID: "folder",
-		GroupID:    "proj",
-		Items:      []desktopLayoutPatch{{Kind: "item", ID: folderAdded.Items[0].ID, Layout: folderGridLayout{X: 4, Y: 3}}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	// Put both items into two groups in "all" view, with one inside an all-view container.
-	if _, err := svc.addCollectionGroup("all", collectionGroup{ID: "work", Name: "工作"}); err != nil {
-		t.Fatal(err)
-	}
-	urlRef := allViewSelectionItem{CategoryID: "url", ItemID: "src-url-1"}
-	dirRef := allViewSelectionItem{CategoryID: "folder", ItemID: "src-dir-1"}
-	allDefault, err := svc.saveAllViewSelection(defaultGroupID, []allViewSelectionItem{urlRef, dirRef})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.addCollectionContainer("all", desktopContainer{ID: "all-box", Name: "全部夹", GroupID: defaultGroupID}); err != nil {
-		t.Fatal(err)
-	}
-	var urlAllDefaultID, dirAllDefaultID string
-	for _, it := range allDefault.Items {
-		if it.SourceItemID == "src-url-1" && it.GroupID == defaultGroupID {
-			urlAllDefaultID = it.ID
-		}
-		if it.SourceItemID == "src-dir-1" && it.GroupID == defaultGroupID {
-			dirAllDefaultID = it.ID
-		}
-	}
-	if _, err := svc.placeCollectionContainerItems(categoryContainerItemsPlacement{
-		CategoryID:  "all",
-		ContainerID: "all-box",
-		MovedID:     urlAllDefaultID,
-		Items:       []containerLayoutPatch{{ID: urlAllDefaultID, Layout: folderGridLayout{X: 1, Y: 2}}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	allWork, err := svc.saveAllViewSelection("work", []allViewSelectionItem{urlRef})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var urlAllWorkID string
-	for _, it := range allWork.Items {
-		if it.SourceItemID == "src-url-1" && it.GroupID == "work" {
-			urlAllWorkID = it.ID
-		}
-	}
-	if _, err := svc.saveCollectionDesktopLayouts(categoryDesktopLayoutSavePayload{
-		CategoryID: "all",
-		GroupID:    "work",
-		Items:      []desktopLayoutPatch{{Kind: "item", ID: urlAllWorkID, Layout: folderGridLayout{X: 5, Y: 6}}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.saveUIState(foldersUIState{ActiveCategoryID: "all"}); err != nil {
-		t.Fatal(err)
-	}
-
-	// Edit the URL item from inside the "all" container.
-	updatedColor := &desktopIcon{Kind: "color", Color: "#8FA99B"}
-	editedAll, err := svc.updateItemInput("all", collectionItemInput{
-		ID:      urlAllDefaultID,
-		Name:    "新版站点",
-		NameSet: true,
-		Target:  collectionTarget{Kind: "url", URL: "https://example.com/new"},
-		GroupID: defaultGroupID,
-		Icon:    updatedColor,
-		IconSet: true,
-	})
-	if err != nil {
-		t.Fatalf("update all-view url item failed: %v", err)
-	}
-	if editedAll.ID != "all" || editedAll.UIState.ActiveCategoryID != "all" {
-		t.Fatalf("expected all workspace and activeCategoryId=all, got id=%q ui=%#v", editedAll.ID, editedAll.UIState)
-	}
-
-	// Verify both all-view references updated and preserved their placements/container membership.
-	var checkedDefault, checkedWork bool
-	for _, it := range editedAll.Items {
-		if it.SourceItemID != "src-url-1" {
-			continue
-		}
-		if it.Name != "新版站点" || it.Target.URL != "https://example.com/new" || it.Icon == nil || it.Icon.Color != "#8FA99B" {
-			t.Fatalf("all-view ref did not reflect edit: %+v", it)
-		}
-		if it.GroupID == defaultGroupID {
-			if it.ContainerID != "all-box" || it.ContainerLayout == nil || it.ContainerLayout.X != 1 || it.ContainerLayout.Y != 2 {
-				t.Fatalf("all-view container placement corrupted: %+v", it)
-			}
-			checkedDefault = true
-		}
-		if it.GroupID == "work" {
-			if it.ContainerID != "" || it.Layout == nil || it.Layout.X != 5 || it.Layout.Y != 6 {
-				t.Fatalf("all-view desktop placement corrupted: %+v", it)
-			}
-			checkedWork = true
-		}
-	}
-	if !checkedDefault || !checkedWork {
-		t.Fatalf("expected both all-view refs to be verified, got default=%v work=%v", checkedDefault, checkedWork)
-	}
-
-	// Verify source url workspace updated name/url/icon and preserved source group, container, and layout.
-	srcURL, err := svc.readWorkspaceView("url")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(srcURL.Items) != 1 {
-		t.Fatalf("expected 1 url item, got %d", len(srcURL.Items))
-	}
-	srcItem := srcURL.Items[0]
-	if srcItem.Name != "新版站点" || srcItem.Target.URL != "https://example.com/new" || srcItem.Icon == nil || srcItem.Icon.Color != "#8FA99B" {
-		t.Fatalf("source url item not updated: %+v", srcItem)
-	}
-	if srcItem.GroupID != "res" || srcItem.ContainerID != "src-box" || srcItem.ContainerLayout == nil || srcItem.ContainerLayout.X != 2 || srcItem.ContainerLayout.Y != 1 {
-		t.Fatalf("source url item placement corrupted: %+v", srcItem)
-	}
-	if srcItem.WebNameSource != webManual || srcItem.WebIconSource != webManual {
-		t.Fatalf("expected manual web metadata provenance, got name=%q icon=%q", srcItem.WebNameSource, srcItem.WebIconSource)
-	}
-
-	// Edit folder item name from "all" without touching icon -> icon and source layout must remain intact.
-	editedFolderAll, err := svc.updateItemInput("all", collectionItemInput{
-		ID:      dirAllDefaultID,
-		Name:    "代码目录-已改",
-		NameSet: true,
-		Target:  collectionTarget{Kind: "folder", Path: "E:/Projects/App2"},
-		GroupID: defaultGroupID,
-		IconSet: false,
-	})
-	if err != nil {
-		t.Fatalf("update all-view folder item failed: %v", err)
-	}
-	if editedFolderAll.ID != "all" {
-		t.Fatalf("expected all workspace, got %q", editedFolderAll.ID)
-	}
-	srcDir, err := svc.readWorkspaceView("folder")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(srcDir.Items) != 1 || srcDir.Items[0].Name != "代码目录-已改" || srcDir.Items[0].Target.Path != "E:/Projects/App2" {
-		t.Fatalf("source folder item not updated: %+v", srcDir.Items)
-	}
-	if srcDir.Items[0].Icon == nil || srcDir.Items[0].Icon.Color != "#8FA6B8" {
-		t.Fatalf("source folder icon lost: %+v", srcDir.Items[0].Icon)
-	}
-	if srcDir.Items[0].GroupID != "proj" || srcDir.Items[0].Layout == nil || srcDir.Items[0].Layout.X != 4 || srcDir.Items[0].Layout.Y != 3 {
-		t.Fatalf("source folder placement corrupted: %+v", srcDir.Items[0])
-	}
-
-	// Non-existent all-view item returns an error.
-	if _, err := svc.updateItemInput("all", collectionItemInput{
-		ID:      "all-does-not-exist",
-		Name:    "noop",
-		NameSet: true,
-		Target:  collectionTarget{Kind: "url", URL: "https://example.com"},
-	}); err == nil {
-		t.Fatal("expected error when updating missing all-view item")
 	}
 }

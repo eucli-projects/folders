@@ -15,11 +15,11 @@ func allViewGroupsMigration() dataMigration {
 			if err != nil {
 				return err
 			}
-			doc, err := decodeVersionedCollectionsDoc(payload, 9)
+			doc, err := decodeVersionedLegacyDoc(payload, 9)
 			if err != nil {
 				return err
 			}
-			normalized, err := normalizeCollectionsDocWithOrder(doc, doc.CategoryOrder, 10)
+			normalized, err := normalizeLegacyCollectionsDocWithOrder(doc, doc.CategoryOrder, 10)
 			if err != nil {
 				return err
 			}

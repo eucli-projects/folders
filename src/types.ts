@@ -94,7 +94,15 @@ export type WebIconDiscoveryResult = {
   warnings?: string[]
 }
 
-export type WebIconDiscoveryProgress = { active: boolean; found: number }
+export type WebIconDiscoveryStatus = 'idle' | 'loading' | 'found' | 'empty' | 'error'
+
+export type WebIconDiscoveryProgress = {
+  active: boolean
+  found: number
+  status: WebIconDiscoveryStatus
+  automatic: boolean
+  message?: string
+}
 
 export type CollectionTarget =
   | { kind: 'folder'; path: string }

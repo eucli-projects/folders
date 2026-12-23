@@ -76,6 +76,7 @@ import { groupContainerCount, groupIdForPage, groupItemCount } from './groupMemb
 import { resolveGroupSelection } from './groupSelection'
 import { assertItemCreationTarget, containerItemCreationTarget, desktopItemCreationTarget, type ItemCreationTarget } from './itemCreationTarget'
 import { useCollectionShortcutNavigation } from './useCollectionShortcutNavigation'
+import { isAutoDiscoverableWebUrl, shouldTriggerImmediateAutoDiscovery, stripWebIconCandidates } from './webIconAutoDiscovery'
 import { useWebIconDiscoverySession } from './webIconDiscoverySession'
 import type {
   ConfirmState,
@@ -196,7 +197,16 @@ export function App() {
   const [wallpaperDeck, setWallpaperDeck] = React.useState<DesktopWallpaperDeck | null>(null)
   const [activeCategoryId, setActiveCategoryId] = React.useState<CollectionCategoryId>(DEFAULT_VIEW_CATEGORY_ID)
   const [phase, setPhase] = React.useState<Phase>('starting')
-  const [busy, setBusy] = React.useState(false)
+  const [lifecycleBusy, setLifecycleBusy] = React.useState(false)
+  const [itemSaving, setItemSaving] = React.useState(false)
+  const [itemIconLoading, setItemIconLoading] = React.useState(false)
+  const [groupSaving, setGroupSaving] = React.useState(false)
+  const [containerSaving, setContainerSaving] = React.useState(false)
+  const [importLoading, setImportLoading] = React.useState(false)
+  const [importSubmitting, setImportSubmitting] = React.useState(false)
+  const [confirmSubmitting, setConfirmSubmitting] = React.useState(false)
+  const [wallpaperBusy, setWallpaperBusy] = React.useState(false)
+  const [categoryOrderSaving, setCategoryOrderSaving] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const toast = useToast()
   const showToast = toast.show
@@ -213,6 +223,10 @@ export function App() {
   const uiStatePendingSavesRef = React.useRef(0)
   const uiStateSaveQueueRef = React.useRef<Promise<void>>(Promise.resolve())
   const categorySwitchSeqRef = React.useRef(0)
+  const itemDialogSessionSeqRef = React.useRef(0)
+  const lastWebIconUrlRef = React.useRef('')
+  const iconLayoutSaveSeqRef = React.useRef(0)
+  const importLoadSeqRef = React.useRef(0)
   const [editing, setEditing] = React.useState<CollectionItem | null>(null)
   const [form, setForm] = React.useState<CollectionItemFormState>(EMPTY_ITEM_FORM)
   const pasteQueue = React.useRef({ tail: Promise.resolve(), count: 0 })
@@ -386,7 +400,6 @@ export function App() {
       { activeCategoryId: categoryId, groupSelections: outgoingSelection },
       { client: currentClient, errorFallback: '保存上次分类失败' },
     )
-    setBusy(true)
     void (async () => {
       try {
         const nextDoc = await currentClient.request<CategoryWorkspaceView>('collections.category.get', { categoryId })
@@ -405,21 +418,21 @@ export function App() {
         setContainerDropViewState(null)
         setContextMenu(null)
         void refreshWallpaperDeck(currentClient)
-        const savedInitial = await initialSave
-        if (switchSeq !== categorySwitchSeqRef.current) return
-        const persistedGroupId = savedInitial?.groupIdByCategory[categoryId] ?? nextDoc.uiState.groupIdByCategory[categoryId]
-        if (persistedGroupId !== resolvedTargetGroupId || savedInitial?.activeCategoryId !== categoryId) {
-          await persistUIState(
-            { activeCategoryId: categoryId, groupSelections: { [categoryId]: resolvedTargetGroupId } },
-            { client: currentClient, errorFallback: '保存上次分类失败' },
-          )
-        }
+        void (async () => {
+          const savedInitial = await initialSave
+          if (switchSeq !== categorySwitchSeqRef.current) return
+          const persistedGroupId = savedInitial?.groupIdByCategory[categoryId] ?? nextDoc.uiState.groupIdByCategory[categoryId]
+          if (persistedGroupId !== resolvedTargetGroupId || savedInitial?.activeCategoryId !== categoryId) {
+            await persistUIState(
+              { activeCategoryId: categoryId, groupSelections: { [categoryId]: resolvedTargetGroupId } },
+              { client: currentClient, errorFallback: '保存上次分类失败' },
+            )
+          }
+        })()
       } catch (e) {
         if (switchSeq === categorySwitchSeqRef.current) {
           showToast(errorMessage(e, '切换类别失败'), 'error')
         }
-      } finally {
-        if (switchSeq === categorySwitchSeqRef.current) setBusy(false)
       }
     })()
   }, [cancelWebIconDiscovery, persistUIState, refreshWallpaperDeck, showToast, updateWallpaperDeckCategory])
@@ -440,11 +453,12 @@ export function App() {
     }
   }, [persistUIState, showToast])
 
+  const categorySynced = doc.id === activeCategoryId
   const refreshExternal = React.useCallback((next: CategoryWorkspaceView) => {
     applyWorkspace(next)
     setContextMenu(null)
   }, [applyWorkspace])
-  useCollectionChanges(client, activeCategoryId, phase !== 'ready' || busy || !!desktopDrag || !!containerExtractDrag, refreshExternal)
+  useCollectionChanges(client, activeCategoryId, phase !== 'ready' || !categorySynced || !!desktopDrag || !!containerExtractDrag, refreshExternal)
 
   const handleContainerGridReady = React.useCallback((containerId: string, instanceId: string, api: ContainerGridApi | null) => {
     const apis = containerGridApiByIdRef.current.get(containerId) || new Map<string, ContainerGridApi>()
@@ -478,7 +492,7 @@ export function App() {
     uiStateSaveSeqRef.current += 1
     uiStatePendingSavesRef.current = 0
     uiStateSaveQueueRef.current = Promise.resolve()
-    setBusy(true); setError(null); setPhase('starting'); clientRef.current?.close(); clientRef.current = null; setClient(null); setWallpaperDeck(null)
+    setLifecycleBusy(true); setError(null); setPhase('starting'); clientRef.current?.close(); clientRef.current = null; setClient(null); setWallpaperDeck(null)
     try {
       if (options?.restartBackend && isTauriRuntime()) await invoke('restart_backend')
       const nextClient = await createDirectClient()
@@ -509,7 +523,7 @@ export function App() {
       setClient(nextClient); setActiveCategoryId(initialCategoryId); setKeyboardNavOrigin(initialKeyboardNavOrigin); setKeyboardSelection(null); setDoc(nextDoc); setGroupId(initialGroupId); setWallpaperDeck(wallpaperDeckFromWorkspace(nextDoc)); setPhase('ready'); await refreshStatus(); void refreshWallpaperDeck(nextClient)
     } catch (e) {
       setPhase('failed'); setError(errorMessage(e, '启动收藏集后台失败')); await refreshStatus()
-    } finally { setBusy(false) }
+    } finally { setLifecycleBusy(false) }
   }, [cancelWebIconDiscovery, refreshStatus, refreshWallpaperDeck, toast])
 
   React.useEffect(() => {
@@ -543,19 +557,17 @@ export function App() {
 
   React.useEffect(() => () => client?.close(), [client])
   React.useEffect(() => {
-    if (!settingsOpen) setIconLayoutDraft(null)
-  }, [settingsOpen])
-  React.useEffect(() => {
     if (!editing || !client) return
     const onPaste = (event: ClipboardEvent) => {
       void (async () => {
         const dataUrl = await clipboardImageDataUrlFromPasteEvent(event)
         if (!dataUrl) return
         event.preventDefault()
-        setBusy(true)
-        try { await importIconDataUrl(dataUrl, '剪贴板图片') }
-        catch (e) { showToast(errorMessage(e, '粘贴剪贴板图片失败'), 'error') }
-        finally { setBusy(false) }
+        const sessionSeq = itemDialogSessionSeqRef.current
+        setItemIconLoading(true)
+        try { await importIconDataUrl(dataUrl, '剪贴板图片', sessionSeq) }
+        catch (e) { if (sessionSeq === itemDialogSessionSeqRef.current) showToast(errorMessage(e, '粘贴剪贴板图片失败'), 'error') }
+        finally { if (sessionSeq === itemDialogSessionSeqRef.current) setItemIconLoading(false) }
       })()
     }
     window.addEventListener('paste', onPaste)
@@ -563,7 +575,7 @@ export function App() {
   }, [client, editing])
   React.useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
-      if (event.defaultPrevented || phase !== 'ready' || (busy && !pasteQueue.current.count) || !client) return
+      if (event.defaultPrevented || phase !== 'ready' || !categorySynced || !client) return
       if (metadataIntent || editing || settingsOpen || groupEditorOpen || containerEditorOpen || importDialogOpen || confirm || containerView || containerDropView || desktopDrag || containerExtractDrag) return
       if (isInteractiveTarget(event.target)) return
       const text = event.clipboardData?.getData('text/plain') || ''
@@ -576,7 +588,7 @@ export function App() {
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [metadataIntent, activeCategoryId, importDialogOpen, applyWorkspace, busy, cancelWebIconDiscovery, client, confirm, containerDropView, containerEditorOpen, containerExtractDrag, containerView, desktopDrag, doc, editing, groupEditorOpen, groupId, persistUIState, phase, requestParamsForCategory, settingsOpen, showToast, updateWallpaperDeckCategory])
+  }, [metadataIntent, activeCategoryId, categorySynced, importDialogOpen, applyWorkspace, cancelWebIconDiscovery, client, confirm, containerDropView, containerEditorOpen, containerExtractDrag, containerView, desktopDrag, doc, editing, groupEditorOpen, groupId, persistUIState, phase, requestParamsForCategory, settingsOpen, showToast, updateWallpaperDeckCategory])
   React.useEffect(() => {
     const close = () => setContextMenu(null)
     window.addEventListener('resize', close)
@@ -584,20 +596,64 @@ export function App() {
     return () => { window.removeEventListener('resize', close); window.removeEventListener('scroll', close, true) }
   }, [])
   React.useEffect(() => () => clearHoverOpenTimer(), [])
+  function closeSettings() {
+    setSettingsOpen(false)
+    setIconLayoutDraft(null)
+  }
+
   function handleCommand(command: string) {
     if (command === 'open-settings') setSettingsOpen(true)
     if (command === 'add-folder') openAdd()
-    if (command === 'open-folders') { cancelWebIconDiscovery(); setSettingsOpen(false); setGroupEditorOpen(false); setEditing(null); setContainerView(null); setContainerDropViewState(null) }
+    if (command === 'open-folders') { closeItemDialog(); closeSettings(); setGroupEditorOpen(false); setContainerView(null); setContainerDropViewState(null) }
   }
 
   function closeItemDialog() {
+    itemDialogSessionSeqRef.current += 1
+    lastWebIconUrlRef.current = ''
     cancelWebIconDiscovery()
+    setItemIconLoading(false)
     setEditing(null)
   }
 
   function updateItemForm(nextForm: CollectionItemFormState) {
-    if (nextForm.target !== form.target || nextForm.targetKind !== form.targetKind) cancelWebIconDiscovery()
-    setForm(nextForm)
+    const targetChanged = nextForm.target !== form.target
+    const kindChanged = nextForm.targetKind !== form.targetKind
+    if (!targetChanged && !kindChanged) {
+      setForm(nextForm)
+      return
+    }
+    if (nextForm.targetKind !== 'url') {
+      cancelWebIconDiscovery()
+      lastWebIconUrlRef.current = ''
+      setForm({ ...nextForm, icon: stripWebIconCandidates(nextForm.icon) })
+      return
+    }
+    const cleanedIcon = stripWebIconCandidates(nextForm.icon)
+    cancelWebIconDiscovery()
+    setForm({ ...nextForm, icon: cleanedIcon })
+    const trimmed = nextForm.target.trim()
+    if (isAutoDiscoverableWebUrl(trimmed)) {
+      const immediate = kindChanged || shouldTriggerImmediateAutoDiscovery(form.target, nextForm.target)
+      const allowAutoSelect = !cleanedIcon.draftIcon && !cleanedIcon.draftDataUrl
+      void fetchFormWebIcons({ targetOverride: trimmed, automatic: true, delayMs: immediate ? 0 : 450, allowAutoSelect })
+    } else {
+      lastWebIconUrlRef.current = ''
+    }
+  }
+
+  function handleItemTargetBlur() {
+    if (!editing || form.targetKind !== 'url') return
+    const trimmed = form.target.trim()
+    if (!isAutoDiscoverableWebUrl(trimmed)) return
+    const pendingAutomatic = webIconDiscovery.progress.active && webIconDiscovery.progress.automatic && webIconDiscovery.progress.found === 0
+    if (pendingAutomatic || lastWebIconUrlRef.current !== trimmed) {
+      void fetchFormWebIcons({
+        targetOverride: trimmed,
+        automatic: true,
+        delayMs: 0,
+        allowAutoSelect: !form.icon.draftIcon && !form.icon.draftDataUrl,
+      })
+    }
   }
 
   function openAdd() {
@@ -609,7 +665,10 @@ export function App() {
   }
 
   function openAddFromTarget(resolveTarget: () => ItemCreationTarget) {
+    itemDialogSessionSeqRef.current += 1
+    lastWebIconUrlRef.current = ''
     cancelWebIconDiscovery()
+    setItemIconLoading(false)
     try {
       const target = resolveTarget()
       const defaultKind = activeCategory.allowedTargetKinds[0]
@@ -621,8 +680,20 @@ export function App() {
   }
 
   function openEdit(item: CollectionItem) {
+    itemDialogSessionSeqRef.current += 1
+    lastWebIconUrlRef.current = ''
     cancelWebIconDiscovery()
+    setItemIconLoading(false)
     setEditing(item); setForm(itemFormFromItem(item)); setContextMenu(null)
+    if (item.target.kind === 'url' && !item.icon && isAutoDiscoverableWebUrl(item.target.url)) {
+      void fetchFormWebIcons({
+        targetOverride: item.target.url.trim(),
+        automatic: true,
+        delayMs: 0,
+        allowAutoSelect: true,
+        sessionSeq: itemDialogSessionSeqRef.current,
+      })
+    }
   }
 
   function openAddContainer() {
@@ -647,8 +718,11 @@ export function App() {
     if (targetError) { showToast(targetError, 'error'); return }
     const name = targetKindDef.id === 'url' ? form.name.trim() : (form.name.trim() || deriveNameFromTarget(targetValue)).trim()
     if (!name && (targetKindDef.id !== 'url' || editing.id)) { showToast('名称不能为空', 'error'); return }
+    itemDialogSessionSeqRef.current += 1
+    lastWebIconUrlRef.current = ''
     cancelWebIconDiscovery()
-    setBusy(true)
+    setItemIconLoading(false)
+    setItemSaving(true)
     try {
       const now = Date.now()
       const nowText = new Date(now).toISOString()
@@ -687,7 +761,7 @@ export function App() {
       const nextDoc = await client.request<CategoryWorkspaceView>(editing.id ? 'collections.items.update' : 'collections.items.add', requestParams({ item: payload }))
       applyWorkspace(nextDoc); setEditing(null)
       if (newGroupName) commitGroupSelection(targetGroupId)
-    } catch (e) { showToast(errorMessage(e, `保存${targetKindDef.singularLabel}失败`), 'error') } finally { setBusy(false) }
+    } catch (e) { showToast(errorMessage(e, `保存${targetKindDef.singularLabel}失败`), 'error') } finally { setItemSaving(false) }
   }
 
   async function createItemFromClipboardText(text: string) {
@@ -698,7 +772,7 @@ export function App() {
       return
     }
 
-    setBusy(true); setContextMenu(null)
+    setContextMenu(null)
     try {
       const resolved = parsed.kind === 'path'
         ? resolvedClipboardTargetFromPathInspection(await invoke<ClipboardPathInspection>('inspect_path_target', { path: parsed.target }))
@@ -708,17 +782,19 @@ export function App() {
         if (created.warnings.length) showToast(created.warnings.join('；'), 'warning')
         return
       }
-      const iconResult = await autoApplyClipboardItemIcon(created.categoryId, created.itemId, resolved)
-      if (iconResult.doc) applyWorkspace(iconResult.doc)
-      const warnings = [...created.warnings, ...(iconResult.warning ? [iconResult.warning] : [])]
       const itemLabel = targetKindDefinition(resolved.categoryId).singularLabel
-      showToast(
-        warnings.length ? `已创建${itemLabel}：${resolved.name}；${warnings.join('；')}` : `已创建${itemLabel}并应用图标：${resolved.name}`,
-        warnings.length ? 'warning' : 'success',
-      )
+      if (created.warnings.length) {
+        showToast(`已创建${itemLabel}：${resolved.name}；${created.warnings.join('；')}`, 'warning')
+      } else {
+        showToast(`已创建${itemLabel}：${resolved.name}`, 'success')
+      }
+      void autoApplyClipboardItemIcon(created.categoryId, created.itemId, resolved).then(iconResult => {
+        if (iconResult.doc) applyWorkspace(iconResult.doc)
+        else if (iconResult.warning) showToast(`${resolved.name}：${iconResult.warning}`, 'warning')
+      })
     } catch (e) {
       showToast(errorMessage(e, '粘贴内容不支持创建图标'), 'warning')
-    } finally { setBusy(false) }
+    }
   }
 
   async function createResolvedClipboardItem(target: ResolvedClipboardTextTarget): Promise<{ categoryId: CollectionCategoryId; itemId: string; warnings: string[] }> {
@@ -817,48 +893,43 @@ export function App() {
 
   async function removeItem(item: CollectionItem) {
     if (!client) return
-    setBusy(true)
+    setConfirmSubmitting(true)
     try { applyWorkspace(await client.request<CategoryWorkspaceView>('collections.items.remove', requestParams({ id: item.id }))); setConfirm(null); setContextMenu(null) }
     catch (e) { showToast(errorMessage(e, `删除${activeCategory.singularLabel}失败`), 'error') }
-    finally { setBusy(false) }
+    finally { setConfirmSubmitting(false) }
   }
 
   async function openItem(item: CollectionItem) {
     if (!client) return
-    setBusy(true); setContextMenu(null)
+    setContextMenu(null)
     const itemTargetKind = targetKindDefinition(item.target.kind)
     try { await client.request('collections.items.open', requestParams({ id: item.id })) }
     catch (e) { showToast(errorMessage(e, itemTargetKind.openError), 'error') }
-    finally { setBusy(false) }
   }
 
   async function moveItemToGroup(item: CollectionItem, targetGroupId: string) {
     if (!client || item.groupId === targetGroupId) return
-    setBusy(true)
-    try { applyWorkspace(await client.request<CategoryWorkspaceView>('collections.items.move-to-group', requestParams({ id: item.id, groupId: targetGroupId }))); setContextMenu(null) }
+    setContextMenu(null)
+    try { applyWorkspace(await client.request<CategoryWorkspaceView>('collections.items.move-to-group', requestParams({ id: item.id, groupId: targetGroupId }))) }
     catch (e) { showToast(errorMessage(e, '移动到分组失败'), 'error') }
-    finally { setBusy(false) }
   }
 
   async function copyItemToGroup(item: CollectionItem, targetGroupId: string) {
     if (!client || item.groupId === targetGroupId) return
-    setBusy(true)
-    try { applyWorkspace(await client.request<CategoryWorkspaceView>('collections.items.copy-to-group', requestParams({ id: item.id, groupId: targetGroupId }))); setContextMenu(null) }
+    setContextMenu(null)
+    try { applyWorkspace(await client.request<CategoryWorkspaceView>('collections.items.copy-to-group', requestParams({ id: item.id, groupId: targetGroupId }))) }
     catch (e) { showToast(errorMessage(e, '复制到分组失败'), 'error') }
-    finally { setBusy(false) }
   }
 
   async function saveItemContainer(ids: string[], containerId: string) {
     if (!client || !ids.length) return
-    setBusy(true)
-    try { applyWorkspace(await client.request<CategoryWorkspaceView>('collections.items.container.save', requestParams({ ids, containerId }))); setContextMenu(null) }
+    setContextMenu(null)
+    try { applyWorkspace(await client.request<CategoryWorkspaceView>('collections.items.container.save', requestParams({ ids, containerId }))) }
     catch (e) { showToast(errorMessage(e, '移动到收纳夹失败'), 'error') }
-    finally { setBusy(false) }
   }
 
   async function createContainerFromItems(sourceItemId: string, targetItemId: string, layout: NonNullable<CollectionItem['layout']>) {
     if (!client) return
-    setBusy(true)
     try {
       const nextDoc = await client.request<CategoryWorkspaceView>('collections.containers.create-from-items', requestParams({ sourceItemId, targetItemId, layout }))
       applyWorkspace(nextDoc)
@@ -867,7 +938,6 @@ export function App() {
       setContainerDropViewState(null)
       if (nextContainer) setContainerView(nextContainer)
     } catch (e) { showToast(errorMessage(e, '自动创建收纳夹失败'), 'error') }
-    finally { setBusy(false) }
   }
 
   async function placeContainerItems(containerId: string, movedId: string | null, placements: ContainerGridPlacement[]) {
@@ -1245,39 +1315,39 @@ export function App() {
     const name = groupForm.name.trim()
     if (!name) { showToast('分组名称不能为空', 'error'); return }
     const id = groupForm.id || createGroupID()
-    setBusy(true)
+    setGroupSaving(true)
     try {
       const method = groupForm.id ? 'collections.groups.update' : 'collections.groups.add'
       applyWorkspace(await client.request<CategoryWorkspaceView>(method, requestParams({ group: { id, name } })))
       setGroupEditorOpen(false)
-    } catch (e) { showToast(errorMessage(e, '保存分组失败'), 'error') } finally { setBusy(false) }
+    } catch (e) { showToast(errorMessage(e, '保存分组失败'), 'error') } finally { setGroupSaving(false) }
   }
 
   async function removeGroup(group: CollectionGroup) {
     if (!client) return
-    setBusy(true)
+    setConfirmSubmitting(true)
     try {
       const nextDoc = await client.request<CategoryWorkspaceView>('collections.groups.remove', requestParams({ id: group.id }))
       applyWorkspace(nextDoc); setConfirm(null); setGroupEditorOpen(false)
       if (groupId === group.id) commitGroupSelection(resolveGroupSelection(nextDoc, ''))
-    } catch (e) { showToast(errorMessage(e, '删除分组失败'), 'error') } finally { setBusy(false) }
+    } catch (e) { showToast(errorMessage(e, '删除分组失败'), 'error') } finally { setConfirmSubmitting(false) }
   }
 
   async function saveGroupOrder(groupOrder: string[]) {
     if (!client) return
-    setBusy(true)
+    setGroupSaving(true)
     try {
       const nextDoc = await client.request<CategoryWorkspaceView>('collections.groups.order.save', requestParams({ groupOrder }))
       applyWorkspace(nextDoc)
       commitGroupSelection(resolveGroupSelection(nextDoc, groupId))
-    } catch (e) { showToast(errorMessage(e, '保存分组顺序失败'), 'error') } finally { setBusy(false) }
+    } catch (e) { showToast(errorMessage(e, '保存分组顺序失败'), 'error') } finally { setGroupSaving(false) }
   }
 
   async function saveContainer() {
     if (!client) return
     const name = containerForm.name.trim()
     if (!name) { showToast('收纳夹名称不能为空', 'error'); return }
-    setBusy(true)
+    setContainerSaving(true)
     try {
       const id = editingContainer?.id || createID()
       const now = Date.now()
@@ -1297,7 +1367,7 @@ export function App() {
       }
       const nextDoc = await client.request<CategoryWorkspaceView>(editingContainer ? 'collections.containers.update' : 'collections.containers.add', requestParams({ container: payload }))
       applyWorkspace(nextDoc); setContainerEditorOpen(false); setEditingContainer(null)
-    } catch (e) { showToast(errorMessage(e, '保存收纳夹失败'), 'error') } finally { setBusy(false) }
+    } catch (e) { showToast(errorMessage(e, '保存收纳夹失败'), 'error') } finally { setContainerSaving(false) }
   }
 
   async function renameContainer(container: CollectionContainer, name: string) {
@@ -1305,7 +1375,6 @@ export function App() {
     const nextName = name.trim()
     if (!nextName) throw new Error('收纳夹名称不能为空')
     if (nextName === container.name) return
-    setBusy(true)
     try {
       const now = Date.now()
       const nextDoc = await client.request<CategoryWorkspaceView>('collections.containers.update', requestParams({ container: {
@@ -1319,15 +1388,15 @@ export function App() {
       const message = errorMessage(e, '重命名收纳夹失败')
       showToast(message, 'error')
       throw new Error(message)
-    } finally { setBusy(false) }
+    }
   }
 
   async function removeContainer(container: CollectionContainer) {
     if (!client) return
-    setBusy(true)
+    setConfirmSubmitting(true)
     try { applyWorkspace(await client.request<CategoryWorkspaceView>('collections.containers.remove', requestParams({ id: container.id }))); setConfirm(null); setContainerView(null); setContextMenu(null) }
     catch (e) { showToast(errorMessage(e, '删除收纳夹失败'), 'error') }
-    finally { setBusy(false) }
+    finally { setConfirmSubmitting(false) }
   }
 
   function updateFormIconDraft(icon: DesktopIcon | null) {
@@ -1355,10 +1424,12 @@ export function App() {
     return { kind: 'image', assetId: asset.id }
   }
 
-  async function importIconDataUrl(dataUrl: string, label: string) {
-    if (!client || !editing) return
+  async function importIconDataUrl(dataUrl: string, label: string, sessionSeq = itemDialogSessionSeqRef.current) {
+    if (!client || sessionSeq !== itemDialogSessionSeqRef.current) return
     webIconAutoSelectRef.current = false
     const asset = await client.request<DesktopAsset>('collections.assets.import', { kind: 'icon', dataUrl })
+    if (sessionSeq !== itemDialogSessionSeqRef.current) return
+    client.warmIcons([asset.id], 'high')
     const icon: DesktopIcon = { kind: 'image', assetId: asset.id }
     setForm(current => ({
       ...current,
@@ -1371,12 +1442,13 @@ export function App() {
 
   async function pasteFormIconImage() {
     if (!client || !editing) return
-    setBusy(true)
+    const sessionSeq = itemDialogSessionSeqRef.current
+    setItemIconLoading(true)
     try {
       const dataUrl = await clipboardImageDataUrlFromClipboard()
-      await importIconDataUrl(dataUrl, '剪贴板图片')
-    } catch (e) { showToast(errorMessage(e, '粘贴剪贴板图片失败'), 'error') }
-    finally { setBusy(false) }
+      await importIconDataUrl(dataUrl, '剪贴板图片', sessionSeq)
+    } catch (e) { if (sessionSeq === itemDialogSessionSeqRef.current) showToast(errorMessage(e, '粘贴剪贴板图片失败'), 'error') }
+    finally { if (sessionSeq === itemDialogSessionSeqRef.current) setItemIconLoading(false) }
   }
 
   async function fetchFormSystemIcon() {
@@ -1384,10 +1456,14 @@ export function App() {
     const target = form.target.trim()
     const targetError = editingTargetKind.validateTarget(target)
     if (targetError) { showToast(targetError, 'error'); return }
-    setBusy(true)
+    const sessionSeq = itemDialogSessionSeqRef.current
+    setItemIconLoading(true)
     try {
       const dataUrl = await invoke<string>('system_icon_data_url', { path: target })
+      if (sessionSeq !== itemDialogSessionSeqRef.current) return
       const asset = await client.request<DesktopAsset>('collections.assets.import', { kind: 'icon', dataUrl })
+      if (sessionSeq !== itemDialogSessionSeqRef.current) return
+      client.warmIcons([asset.id], 'high')
       const icon: DesktopIcon = { kind: 'image', assetId: asset.id }
       setForm(current => ({
         ...current,
@@ -1396,26 +1472,44 @@ export function App() {
           candidates: upsertIconCandidate(current.icon.candidates, { id: systemIconCandidateIdForTarget(target), label: '系统图标', icon }),
         },
       }))
-    } catch (e) { showToast(errorMessage(e, '获取系统图标失败'), 'error') }
-    finally { setBusy(false) }
+    } catch (e) { if (sessionSeq === itemDialogSessionSeqRef.current) showToast(errorMessage(e, '获取系统图标失败'), 'error') }
+    finally { if (sessionSeq === itemDialogSessionSeqRef.current) setItemIconLoading(false) }
   }
 
-  async function fetchFormWebIcons() {
-    if (!client || !editing) return
-    const target = form.target.trim()
-    const targetError = editingTargetKind.validateTarget(target)
-    if (targetError) { showToast(targetError, 'error'); return }
-    const session = webIconDiscovery.start()
-    toast.put('icon-discovery', { kind: 'progress', message: '正在获取网页图标…' })
-    webIconAutoSelectRef.current = !form.icon.draftIcon && !form.icon.draftDataUrl
+  async function fetchFormWebIcons(options?: {
+    targetOverride?: string
+    automatic?: boolean
+    delayMs?: number
+    allowAutoSelect?: boolean
+    sessionSeq?: number
+  }) {
+    const activeClient = clientRef.current
+    if (!activeClient) return
+    const automatic = Boolean(options?.automatic)
+    const target = (options?.targetOverride ?? form.target).trim()
+    const targetError = targetKindDefinition('url').validateTarget(target)
+    if (targetError) {
+      if (!automatic) showToast(targetError, 'error')
+      return
+    }
+    const sessionSeq = options?.sessionSeq ?? itemDialogSessionSeqRef.current
+    lastWebIconUrlRef.current = target
+    const session = webIconDiscovery.start(automatic)
+    if (!automatic) {
+      toast.put('icon-discovery', { kind: 'progress', message: '正在获取网页图标…' })
+    } else {
+      toast.clear('icon-discovery')
+    }
+    webIconAutoSelectRef.current = options?.allowAutoSelect ?? (!form.icon.draftIcon && !form.icon.draftDataUrl)
     try {
-      const result = await client.request<WebIconDiscoveryResult>('collections.web-icons.discover', { url: target }, {
+      const payload = options?.delayMs ? { url: target, delayMs: options.delayMs } : { url: target }
+      const result = await activeClient.request<WebIconDiscoveryResult>('collections.web-icons.discover', payload, {
         signal: session.abortController.signal,
-        onProgress: (event, payload) => {
+        onProgress: (event, progressPayload) => {
           if (event !== 'candidate') throw new Error(`未知网页图标进度事件: ${event}`)
-          if (!webIconDiscovery.isCurrent(session)) return
-          const iconCandidate = iconAppearanceCandidateFromWebIcon(payload)
-          if (iconCandidate.icon?.kind === 'image') client.warmIcons([iconCandidate.icon.assetId], 'high')
+          if (!webIconDiscovery.isCurrent(session) || sessionSeq !== itemDialogSessionSeqRef.current) return
+          const iconCandidate = iconAppearanceCandidateFromWebIcon(progressPayload)
+          if (iconCandidate.icon?.kind === 'image') activeClient.warmIcons([iconCandidate.icon.assetId], 'high')
           setForm(current => {
             const candidates = upsertIconCandidate(current.icon.candidates, iconCandidate)
             const shouldSelectCandidate = webIconAutoSelectRef.current && iconCandidate.automatic
@@ -1432,11 +1526,17 @@ export function App() {
             }
           })
           webIconDiscovery.reportCandidate(session)
-          toast.put('icon-discovery', { kind: 'progress', message: `正在获取网页图标 · 已找到 ${session.found} 个` })
+          if (!automatic) {
+            toast.put('icon-discovery', { kind: 'progress', message: `正在获取网页图标 · 已找到 ${session.found} 个` })
+          }
         },
       })
-      if (!webIconDiscovery.isCurrent(session)) return
-      if (!result.candidates.length) throw new Error('未发现可用网页图标')
+      if (!webIconDiscovery.isCurrent(session) || sessionSeq !== itemDialogSessionSeqRef.current) return
+      if (!result.candidates.length) {
+        webIconDiscovery.finish(session, { status: 'empty', message: '未发现可加载的网页图标，保存后将保持默认外观。' })
+        if (!automatic) toast.put('icon-discovery', { kind: 'error', message: '未发现可用网页图标', actions: [{ label: '重试', run: () => void fetchFormWebIcons() }] })
+        return
+      }
       const iconCandidates = result.candidates.map(iconAppearanceCandidateFromWebIcon)
       setForm(current => {
         const candidates = upsertIconCandidates(current.icon.candidates, iconCandidates)
@@ -1445,24 +1545,38 @@ export function App() {
         if (!selectedCandidate) return { ...current, icon: { ...current.icon, candidates } }
         return { ...current, icon: { ...current.icon, draftIcon: selectedCandidate.icon || null, draftCandidateId: selectedCandidate.id, draftDataUrl: selectedCandidate.dataUrl, candidates } }
       })
-      toast.put('icon-discovery', { kind: 'success', message: `已获取 ${result.candidates.length} 个网页图标` })
+      webIconDiscovery.finish(session, { status: 'found' })
+      if (!automatic) {
+        toast.put('icon-discovery', { kind: 'success', message: `已获取 ${result.candidates.length} 个网页图标` })
+      }
     } catch (e) {
-      if (webIconDiscovery.isCurrent(session)) toast.put('icon-discovery', {
-        kind: 'error', message: errorMessage(e, '获取网页图标失败'), actions: [{ label: '重试', run: fetchFormWebIcons }],
-      })
-    }
-    finally {
-      if (webIconDiscovery.finish(session)) webIconAutoSelectRef.current = false
+      if (!webIconDiscovery.isCurrent(session) || sessionSeq !== itemDialogSessionSeqRef.current) return
+      if (automatic) {
+        webIconDiscovery.finish(session, { status: 'empty', message: '暂未获取到可用图标，保存后会自动重试或保持默认外观。' })
+      } else {
+        const message = errorMessage(e, '获取网页图标失败')
+        webIconDiscovery.finish(session, { status: 'error', message })
+        toast.put('icon-discovery', {
+          kind: 'error', message, actions: [{ label: '重试', run: () => void fetchFormWebIcons() }],
+        })
+      }
+    } finally {
+      if (webIconDiscovery.isCurrent(session)) {
+        webIconDiscovery.finish(session)
+        webIconAutoSelectRef.current = false
+      }
     }
   }
 
   async function pickFormIconImage() {
     if (!client || !editing) return
-    setBusy(true)
+    const sessionSeq = itemDialogSessionSeqRef.current
+    setItemIconLoading(true)
     try {
       const sourcePath = await invoke<string | null>('pick_image_path')
-      if (!sourcePath) return
+      if (!sourcePath || sessionSeq !== itemDialogSessionSeqRef.current) return
       const asset = await client.request<DesktopAsset>('collections.assets.import', { kind: 'icon', sourcePath })
+      if (sessionSeq !== itemDialogSessionSeqRef.current) return
       client.warmIcons([asset.id], 'high')
       const icon: DesktopIcon = { kind: 'image', assetId: asset.id }
       setForm(current => ({
@@ -1472,20 +1586,20 @@ export function App() {
           candidates: upsertIconCandidate(current.icon.candidates, { id: importedIconCandidateId(asset.id), label: '导入图片', icon }),
         },
       }))
-    } catch (e) { showToast(errorMessage(e, '导入图标图片失败'), 'error') }
-    finally { setBusy(false) }
+    } catch (e) { if (sessionSeq === itemDialogSessionSeqRef.current) showToast(errorMessage(e, '导入图标图片失败'), 'error') }
+    finally { if (sessionSeq === itemDialogSessionSeqRef.current) setItemIconLoading(false) }
   }
 
   async function saveDesktopWallpaper(wallpaper: DesktopWallpaperState | null) {
     if (!client) return
-    setBusy(true)
+    setWallpaperBusy(true)
     try {
       const nextDoc = await client.request<CategoryWorkspaceView>('collections.desktop.wallpaper.save', requestParams({ wallpaper }))
       applyWorkspace(nextDoc)
       updateWallpaperDeckCategory(nextDoc)
     }
     catch (e) { showToast(errorMessage(e, '保存壁纸失败'), 'error') }
-    finally { setBusy(false) }
+    finally { setWallpaperBusy(false) }
   }
 
   async function selectDesktopWallpaperPreset(presetId: string) {
@@ -1509,38 +1623,52 @@ export function App() {
 
   async function saveDesktopIconLayout(iconLayout: DesktopIconLayout) {
     if (!client) return
-    setBusy(true)
+    const saveSeq = ++iconLayoutSaveSeqRef.current
     try {
       const nextDoc = await client.request<CategoryWorkspaceView>('collections.desktop.icon-layout.save', requestParams({ iconLayout: normalizeDesktopIconLayout(iconLayout) }))
+      if (saveSeq !== iconLayoutSaveSeqRef.current) return
       applyWorkspace(nextDoc)
       setIconLayoutDraft(nextDoc.desktop.iconLayout)
     }
-    catch (e) { setIconLayoutDraft(null); showToast(errorMessage(e, '保存图标布局失败'), 'error') }
-    finally { setBusy(false) }
+    catch (e) {
+      if (saveSeq === iconLayoutSaveSeqRef.current) {
+        setIconLayoutDraft(null)
+        showToast(errorMessage(e, '保存图标布局失败'), 'error')
+      }
+    }
   }
 
   async function saveCategoryOrder(categoryOrder: CollectionCategoryId[]) {
     if (!client) return
-    setBusy(true)
+    setCategoryOrderSaving(true)
     try {
       const nextDoc = await client.request<CategoryWorkspaceView>('collections.category-order.save', requestParams({ categoryOrder }))
       applyWorkspace(nextDoc)
       setWallpaperDeck(current => current ? { ...current, schemaVersion: nextDoc.schemaVersion, dataVersion: nextDoc.dataVersion, categories: reorderWallpaperDeckCategories(current.categories, nextDoc.categoryOrder) } : wallpaperDeckFromWorkspace(nextDoc))
     }
     catch (e) { showToast(errorMessage(e, '保存分类顺序失败'), 'error') }
-    finally { setBusy(false) }
+    finally { setCategoryOrderSaving(false) }
   }
 
   async function openImportDialog() {
     if (!client) return
-    setBusy(true)
+    const loadSeq = ++importLoadSeqRef.current
+    setImportCandidates([])
+    setImportSelection({})
+    setImportLoading(true)
+    setImportDialogOpen(true)
     try {
       const candidates = await client.request<ImportItemCandidate[]>('collections.items.import-candidates')
+      if (loadSeq !== importLoadSeqRef.current) return
       setImportCandidates(candidates)
-      setImportSelection({})
-      setImportDialogOpen(true)
-    } catch (e) { showToast(errorMessage(e, '加载可选图标失败'), 'error') }
-    finally { setBusy(false) }
+    } catch (e) {
+      if (loadSeq === importLoadSeqRef.current) {
+        setImportDialogOpen(false)
+        showToast(errorMessage(e, '加载可选图标失败'), 'error')
+      }
+    } finally {
+      if (loadSeq === importLoadSeqRef.current) setImportLoading(false)
+    }
   }
 
   async function importSelectedItems() {
@@ -1549,17 +1677,17 @@ export function App() {
       .filter(candidate => importSelection[importSelectionKey(candidate.categoryId, candidate.item.id)])
       .map(candidate => ({ categoryId: candidate.categoryId, itemId: candidate.item.id }))
     if (!items.length) return
-    setBusy(true)
+    setImportSubmitting(true)
     try {
       applyWorkspace(await client.request<CategoryWorkspaceView>('collections.items.import', requestParams({ groupId, items })))
       setImportDialogOpen(false)
     } catch (e) { showToast(errorMessage(e, '导入图标失败'), 'error') }
-    finally { setBusy(false) }
+    finally { setImportSubmitting(false) }
   }
 
   async function pickWallpaperImage() {
     if (!client) return
-    setBusy(true)
+    setWallpaperBusy(true)
     try {
       const sourcePath = await invoke<string | null>('pick_image_path')
       if (!sourcePath) return
@@ -1570,14 +1698,14 @@ export function App() {
       applyWorkspace(nextDoc)
       updateWallpaperDeckCategory(nextDoc)
     } catch (e) { showToast(errorMessage(e, '导入壁纸失败'), 'error') }
-    finally { setBusy(false) }
+    finally { setWallpaperBusy(false) }
   }
 
   async function pickDataDir() {
-    setBusy(true); setError(null)
+    setLifecycleBusy(true); setError(null)
     try { const next = await invoke<DataDirStatus | null>('pick_data_dir'); if (next) setStatus(next); await connect() }
     catch (e) { setPhase('failed'); setError(errorMessage(e, '切换数据目录失败')); await refreshStatus() }
-    finally { setBusy(false) }
+    finally { setLifecycleBusy(false) }
   }
 
   async function pickItemTarget() {
@@ -1600,7 +1728,7 @@ export function App() {
   const containerSoftClosed = isContainerSoftClosedForExtractDrag(containerExtractDrag, containerView)
   const dropContainerHiddenItemId = extractedItemIdForContainerView(containerExtractDrag, containerDropView)
   const selectedGroup = doc.groups.find(group => group.id === groupId)
-  const shortcutNavEnabled = phase === 'ready' && !busy && !metadataIntent && !importDialogOpen && !groupEditorOpen && !confirm && !settingsOpen && !editing && !containerEditorOpen
+  const shortcutNavEnabled = phase === 'ready' && categorySynced && !metadataIntent && !importDialogOpen && !groupEditorOpen && !confirm && !settingsOpen && !editing && !containerEditorOpen
   const gridNavEnabled = shortcutNavEnabled && !contextMenu && !desktopDrag && !containerExtractDrag && !containerDropView
   const keyboardNavScopeKey = containerView
     ? `container:${activeCategoryId}:${groupId}:${containerView.id}`
@@ -1671,7 +1799,7 @@ export function App() {
       <TopBar
         activeCategory={activeCategory}
         activeCategoryId={activeCategoryId}
-        busy={busy}
+        categorySynced={categorySynced}
         categories={orderedViewCategoryDefinitions(doc.categoryOrder)}
         doc={doc}
         groupId={groupId}
@@ -1728,9 +1856,8 @@ export function App() {
 
       <CollectionContextMenu
         onMetadata={setMetadataIntent}
-        busy={busy}
         canCreateContainer={Boolean(selectedGroup)}
-        canEdit={phase === 'ready'}
+        canEdit={phase === 'ready' && categorySynced}
         menu={contextMenu}
         groups={doc.groups}
         doc={doc}
@@ -1751,27 +1878,29 @@ export function App() {
 
       <ItemDialog
         category={activeCategory}
-        busy={busy}
         doc={doc}
         editing={editing}
         form={form}
+        iconLoading={itemIconLoading}
+        saving={itemSaving}
         webIconDiscovery={webIconDiscovery.progress}
         assetUrl={resolveIconAssetUrl}
         onChange={updateItemForm}
         onChangeIconDraft={updateFormIconDraft}
         onClose={closeItemDialog}
         onFetchSystemIcon={() => void fetchFormSystemIcon()}
-        onFetchWebIcons={() => void fetchFormWebIcons()}
+        onFetchWebIcons={() => void fetchFormWebIcons({ automatic: false, delayMs: 0 })}
         onPasteIconImage={() => void pasteFormIconImage()}
         onPickIconImage={() => void pickFormIconImage()}
         onPickTarget={() => void pickItemTarget()}
         onResetIcon={() => updateFormIconDraft(null)}
         onSave={() => void saveItem()}
         onSelectIconCandidate={selectFormIconCandidate}
+        onTargetBlur={handleItemTargetBlur}
       />
 
       <GroupDialog
-        busy={busy}
+        saving={groupSaving}
         doc={doc}
         editableGroups={doc.groups}
         open={groupEditorOpen}
@@ -1786,7 +1915,9 @@ export function App() {
 
       <SettingsDialog
         client={client}
-        busy={busy}
+        categoryOrderSaving={categoryOrderSaving}
+        lifecycleBusy={lifecycleBusy}
+        wallpaperBusy={wallpaperBusy}
         doc={doc}
         open={settingsOpen}
         status={status}
@@ -1794,7 +1925,7 @@ export function App() {
         keyboardNavOrigin={keyboardNavOrigin}
         assetUrl={client?.assetUrl}
         onClearWallpaper={() => void saveDesktopWallpaper(null)}
-        onClose={() => setSettingsOpen(false)}
+        onClose={closeSettings}
         onPickDataDir={pickDataDir}
         onPickWallpaper={() => void pickWallpaperImage()}
         onPreviewIconLayout={layout => setIconLayoutDraft(normalizeDesktopIconLayout(layout))}
@@ -1808,7 +1939,7 @@ export function App() {
       />
 
       <ContainerDialog
-        busy={busy}
+        saving={containerSaving}
         open={containerEditorOpen}
         form={containerForm}
         editing={editingContainer}
@@ -1819,13 +1950,14 @@ export function App() {
 
       <ImportItemsDialog
         groupName={selectedGroup?.name ?? ''}
-        busy={busy}
+        loading={importLoading}
+        submitting={importSubmitting}
         candidates={importCandidates}
         existingTargetSignatures={existingGroupTargetSignatures}
         open={importDialogOpen}
         selection={importSelection}
         onChange={setImportSelection}
-        onClose={() => setImportDialogOpen(false)}
+        onClose={() => { importLoadSeqRef.current += 1; setImportLoading(false); setImportDialogOpen(false) }}
         onImport={() => void importSelectedItems()}
       />
 
@@ -1876,7 +2008,7 @@ export function App() {
       />
 
       <ConfirmDialog
-        busy={busy}
+        submitting={confirmSubmitting}
         category={activeCategory}
         confirm={confirm}
         doc={doc}
@@ -1899,7 +2031,7 @@ export function App() {
 function TopBar(props: {
   activeCategory: CategoryDefinition
   activeCategoryId: CollectionCategoryId
-  busy: boolean
+  categorySynced: boolean
   categories: CategoryDefinition[]
   doc: CategoryWorkspaceView
   groupId: string
@@ -1920,6 +2052,7 @@ function TopBar(props: {
   const statusColor = props.phase === 'failed' ? 'error' : 'warning'
   const statusText = props.phase === 'data-error' ? '数据异常' : '需处理'
   const canEdit = props.phase === 'ready'
+  const workspaceReady = canEdit && props.categorySynced
   const groupActionLabel = props.selectedGroup ? '编辑分组' : '新分组'
 
   return (
@@ -1946,7 +2079,7 @@ function TopBar(props: {
       }}
     >
       <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0, flexWrap: 'wrap', rowGap: 1 }}>
-        <GroupFilterSelect doc={props.doc} groupId={props.groupId} disabled={!canEdit || props.busy || !props.doc.groups.length} onGroupChange={props.onGroupChange} />
+        <GroupFilterSelect doc={props.doc} groupId={props.groupId} disabled={!workspaceReady || !props.doc.groups.length} onGroupChange={props.onGroupChange} />
         <ToggleButtonGroup
           exclusive
           size="small"
@@ -1979,19 +2112,19 @@ function TopBar(props: {
       />
 
       <Stack direction="row" spacing={1} alignItems="center" sx={{ justifySelf: { xs: 'stretch', md: 'end' }, flexWrap: 'wrap', rowGap: 1 }}>
-        <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={props.onAdd} disabled={!canEdit || props.busy}>新增</Button>
-        {props.activeCategory.supportsImportFromOtherCategories ? <Button variant="outlined" startIcon={<AppsRoundedIcon />} onClick={props.onOpenImportDialog} disabled={!canEdit || props.busy || !props.selectedGroup}>选择图标</Button> : null}
-        <Button variant="text" startIcon={<Inventory2RoundedIcon />} onClick={props.onAddContainer} disabled={!canEdit || props.busy || !props.selectedGroup}>收纳夹</Button>
+        <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={props.onAdd} disabled={!workspaceReady}>新增</Button>
+        {props.activeCategory.supportsImportFromOtherCategories ? <Button variant="outlined" startIcon={<AppsRoundedIcon />} onClick={props.onOpenImportDialog} disabled={!workspaceReady || !props.selectedGroup}>选择图标</Button> : null}
+        <Button variant="text" startIcon={<Inventory2RoundedIcon />} onClick={props.onAddContainer} disabled={!workspaceReady || !props.selectedGroup}>收纳夹</Button>
         <Button
           variant="text"
           startIcon={props.selectedGroup ? <EditRoundedIcon /> : <CreateNewFolderRoundedIcon />}
           onClick={props.onOpenGroupEditor}
-          disabled={!canEdit}
+          disabled={!workspaceReady}
           sx={{ minWidth: 108 }}
         >
           {groupActionLabel}
         </Button>
-        {props.activeCategory.supportsWebMetadataBatch ? <Button variant="text" onClick={props.onMetadata} disabled={!canEdit || props.busy}>补全网页信息</Button> : null}
+        {props.activeCategory.supportsWebMetadataBatch ? <Button variant="text" onClick={props.onMetadata} disabled={!workspaceReady}>补全网页信息</Button> : null}
         <Button variant="text" startIcon={<SettingsRoundedIcon />} onClick={props.onOpenSettings}>设置</Button>
         <WindowControlsDock standalone={props.launchInfo.standalone} />
       </Stack>
@@ -2048,7 +2181,7 @@ function WindowControls() {
 }
 
 function GroupDialog(props: {
-  busy: boolean
+  saving: boolean
   doc: CategoryWorkspaceView
   editableGroups: CollectionGroup[]
   open: boolean
@@ -2085,7 +2218,7 @@ function GroupDialog(props: {
             <Stack spacing={1}>
               <Stack direction="row" spacing={1} alignItems="center">
                 <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>已有分组</Typography>
-                <SortModeButton enabled={groupSortMode} onClick={() => setGroupSortMode(current => !current)} disabled={props.busy || groupIds.length <= 1} />
+                <SortModeButton enabled={groupSortMode} onClick={() => setGroupSortMode(current => !current)} disabled={props.saving || groupIds.length <= 1} />
               </Stack>
               <ScrollArea ariaLabel="已有分组列表" tone="surface" sx={{ maxHeight: 'min(320px, 42vh)' }} viewportSx={{ pr: 1.5, py: 0.25 }}>
                 <SortableRoot onMove={moveGroup}>
@@ -2094,7 +2227,7 @@ function GroupDialog(props: {
                       {props.editableGroups.map(group => {
                         const active = group.id === props.form.id
                         return (
-                          <SortableItem key={group.id} id={group.id} disabled={!groupSortMode || props.busy}>
+                          <SortableItem key={group.id} id={group.id} disabled={!groupSortMode || props.saving}>
                             {({ setNodeRef, setHandleRef, handleProps, isDragging, style }) => (
                               <Paper
                                 ref={setNodeRef}
@@ -2147,10 +2280,10 @@ function GroupDialog(props: {
             </Stack>
           ) : null}
           <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap">
-            {selected ? <Button color="error" startIcon={<DeleteOutlineRoundedIcon />} onClick={() => props.onDelete(selected)} disabled={props.busy}>删除分组</Button> : null}
+            {selected ? <Button color="error" startIcon={<DeleteOutlineRoundedIcon />} onClick={() => props.onDelete(selected)} disabled={props.saving}>删除分组</Button> : null}
             <Box sx={{ flex: 1 }} />
             <Button onClick={props.onNew}>新建</Button>
-            <Button variant="contained" onClick={props.onSave} disabled={props.busy}>保存</Button>
+            <Button variant="contained" onClick={props.onSave} disabled={props.saving}>保存</Button>
           </Stack>
         </Stack>
       </DialogContent>
@@ -2161,7 +2294,9 @@ function GroupDialog(props: {
 function SettingsDialog(props: {
   client: DirectClient | null
   assetUrl?(assetId: string): string
-  busy: boolean
+  categoryOrderSaving: boolean
+  lifecycleBusy: boolean
+  wallpaperBusy: boolean
   doc: CategoryWorkspaceView
   iconLayout: DesktopIconLayout
   keyboardNavOrigin: KeyboardNavOrigin
@@ -2202,7 +2337,7 @@ function SettingsDialog(props: {
                   <Typography fontWeight={900}>分类顺序</Typography>
                   <Typography variant="body2" color="text.secondary" sx={{ mt: 0.35 }}>调整顶部收藏类别的展示顺序，保存后会立即同步到主界面。</Typography>
                 </Box>
-                <SortModeButton enabled={categorySortMode} onClick={() => setCategorySortMode(current => !current)} disabled={props.busy || categories.length <= 1} />
+                <SortModeButton enabled={categorySortMode} onClick={() => setCategorySortMode(current => !current)} disabled={props.categoryOrderSaving || categories.length <= 1} />
               </Stack>
               <SortableRoot onMove={moveCategory}>
                 <SortableSection items={props.doc.categoryOrder}>
@@ -2210,7 +2345,7 @@ function SettingsDialog(props: {
                     {categories.map((category, index) => {
                       const CategoryIcon = category.icon
                       return (
-                        <SortableItem key={category.id} id={category.id} disabled={!categorySortMode || props.busy}>
+                        <SortableItem key={category.id} id={category.id} disabled={!categorySortMode || props.categoryOrderSaving}>
                           {({ setNodeRef, setHandleRef, handleProps, isDragging, style }) => (
                             <Paper
                               ref={setNodeRef}
@@ -2274,7 +2409,6 @@ function SettingsDialog(props: {
                     ]}
                     valueLabelDisplay="auto"
                     valueLabelFormat={value => `${value}px`}
-                    disabled={props.busy}
                     onChange={(_, value) => updateDraftIconLayout({ rowGap: Array.isArray(value) ? value[0] : value })}
                     onChangeCommitted={(_, value) => saveDraftIconLayout({ rowGap: Array.isArray(value) ? value[0] : value })}
                   />
@@ -2296,7 +2430,6 @@ function SettingsDialog(props: {
                     ]}
                     valueLabelDisplay="auto"
                     valueLabelFormat={value => `${value}px`}
-                    disabled={props.busy}
                     onChange={(_, value) => updateDraftIconLayout({ columnGap: Array.isArray(value) ? value[0] : value })}
                     onChangeCommitted={(_, value) => saveDraftIconLayout({ columnGap: Array.isArray(value) ? value[0] : value })}
                   />
@@ -2319,7 +2452,6 @@ function SettingsDialog(props: {
                     ]}
                     valueLabelDisplay="auto"
                     valueLabelFormat={value => `${Math.round(value * 100)}%`}
-                    disabled={props.busy}
                     onChange={(_, value) => updateDraftIconLayout({ iconScale: Array.isArray(value) ? value[0] : value })}
                     onChangeCommitted={(_, value) => saveDraftIconLayout({ iconScale: Array.isArray(value) ? value[0] : value })}
                   />
@@ -2332,7 +2464,6 @@ function SettingsDialog(props: {
                     props.onPreviewIconLayout(DEFAULT_DESKTOP_ICON_LAYOUT)
                     props.onSaveIconLayout(DEFAULT_DESKTOP_ICON_LAYOUT)
                   }}
-                  disabled={props.busy}
                 >
                   恢复默认图标布局
                 </Button>
@@ -2361,7 +2492,6 @@ function SettingsDialog(props: {
                       aria-pressed={selected}
                       data-keyboard-nav-origin={option.value}
                       variant={selected ? 'contained' : 'outlined'}
-                      disabled={props.busy}
                       onClick={() => props.onSaveKeyboardNavOrigin(option.value)}
                       sx={{
                         justifyContent: 'space-between',
@@ -2382,7 +2512,7 @@ function SettingsDialog(props: {
           </Paper>
           <DesktopWallpaperSettings
             assetUrl={props.assetUrl}
-            busy={props.busy}
+            busy={props.wallpaperBusy}
             wallpaper={props.doc.desktop.wallpaper}
             onAddWallpaper={props.onPickWallpaper}
             onClearWallpaper={props.onClearWallpaper}
@@ -2398,8 +2528,8 @@ function SettingsDialog(props: {
             <InfoBlock label="可写状态" value={props.status?.writable ? '可写' : '不可写或未知'} />
           </Box>
           <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap">
-            <Button startIcon={<SplitscreenRoundedIcon />} onClick={props.onPickDataDir} disabled={props.busy}>选择数据目录</Button>
-            <Button startIcon={<RestartAltRoundedIcon />} onClick={props.onRestart} disabled={props.busy}>重启后台</Button>
+            <Button startIcon={<SplitscreenRoundedIcon />} onClick={props.onPickDataDir} disabled={props.lifecycleBusy}>选择数据目录</Button>
+            <Button startIcon={<RestartAltRoundedIcon />} onClick={props.onRestart} disabled={props.lifecycleBusy}>重启后台</Button>
             <Button variant="contained" onClick={props.onClose}>完成</Button>
           </Stack>
         </Stack>
@@ -2417,7 +2547,7 @@ function InfoBlock(props: { label: string; value: string; mono?: boolean }) {
   )
 }
 
-function ConfirmDialog(props: { busy: boolean; category: CategoryDefinition; confirm: ConfirmState; doc: CategoryWorkspaceView; onClose(): void; onConfirm(): void }) {
+function ConfirmDialog(props: { submitting: boolean; category: CategoryDefinition; confirm: ConfirmState; doc: CategoryWorkspaceView; onClose(): void; onConfirm(): void }) {
   const matchingGroupItemCount = props.confirm?.kind === 'group' ? groupItemCount(props.doc, props.confirm.id) : 0
   const matchingGroupContainerCount = props.confirm?.kind === 'group' ? groupContainerCount(props.doc, props.confirm.id) : 0
   const remainingGroups = props.confirm?.kind === 'group' ? props.doc.groups.filter(group => group.id !== props.confirm?.id) : []
@@ -2445,7 +2575,7 @@ function ConfirmDialog(props: { busy: boolean; category: CategoryDefinition; con
           </Box>
           <Stack direction="row" spacing={1} justifyContent="flex-end">
             <Button onClick={props.onClose}>取消</Button>
-            <Button color="error" variant="contained" onClick={props.onConfirm} disabled={props.busy || groupCannotBeRemoved}>确认删除</Button>
+            <Button color="error" variant="contained" onClick={props.onConfirm} disabled={props.submitting || groupCannotBeRemoved}>确认删除</Button>
           </Stack>
         </Stack>
       </DialogContent>

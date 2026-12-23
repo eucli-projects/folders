@@ -23,6 +23,7 @@ export const WALLPAPER_ASSETS_DIR = 'wallpapers'
 // 迁移账本格式版本是 migration_runner.go 的固定契约，与数据版本相互独立。
 export const MIGRATIONS_SCHEMA_VERSION = 1
 export const VIEW_CATEGORY_ORDER = Object.freeze(['all', 'folder', 'url', 'file'])
+export const ALL_CATEGORY_IDS = VIEW_CATEGORY_ORDER
 export const CONCRETE_CATEGORY_IDS = Object.freeze(['folder', 'url', 'file'])
 export const DEFAULT_GROUP_ID = 'default'
 export const DEFAULT_ICON_LAYOUT = Object.freeze({ rowGap: 0, columnGap: 0, iconScale: 0.75 })
@@ -61,16 +62,16 @@ export function defaultIconLayout() {
   return { ...DEFAULT_ICON_LAYOUT }
 }
 
-// 规范化默认数据：三个必备分类、聚合视图与 UI 状态全部就位，
+// 规范化默认数据：四个同构分类与 UI 状态全部就位，
 // 与 backend-go/main.go 的 defaultCollectionsDoc 语义一致。
 export function createDefaultDataDoc({ dataSchemaVersion, dataVersion, updatedAt }) {
   assertPositiveInteger(dataSchemaVersion, 'dataSchemaVersion')
   assertPositiveInteger(dataVersion, 'dataVersion')
   assertNonEmptyString(updatedAt, 'updatedAt')
 
-  const categories = CONCRETE_CATEGORY_IDS.map((categoryId) => ({
+  const categories = VIEW_CATEGORY_ORDER.map((categoryId) => ({
     id: categoryId,
-    groups: [{ id: DEFAULT_GROUP_ID, name: '默认' }],
+    groups: [{ id: DEFAULT_GROUP_ID, name: categoryId === 'all' ? '全部' : '默认' }],
     items: [],
     containers: [],
     desktop: { iconLayout: defaultIconLayout() },
@@ -79,10 +80,9 @@ export function createDefaultDataDoc({ dataSchemaVersion, dataVersion, updatedAt
   return {
     schemaVersion: dataSchemaVersion,
     dataVersion,
-    activeCategoryId: 'folder',
+    activeCategoryId: 'all',
     categoryOrder: [...VIEW_CATEGORY_ORDER],
     categories,
-    allView: { groups: [{ id: DEFAULT_GROUP_ID, name: '全部' }], items: [], containers: [], desktop: { iconLayout: defaultIconLayout() } },
     uiState: {
       activeCategoryId: 'all',
       groupIdByCategory: {
@@ -163,8 +163,8 @@ export function assertDataDocContract(doc, expected) {
 }
 
 export function findCategory(doc, categoryId) {
-  if (!CONCRETE_CATEGORY_IDS.includes(categoryId)) {
-    throw new TestDataError(`分类必须是 ${CONCRETE_CATEGORY_IDS.join('、')} 之一：${String(categoryId)}`)
+  if (!VIEW_CATEGORY_ORDER.includes(categoryId)) {
+    throw new TestDataError(`分类必须是 ${VIEW_CATEGORY_ORDER.join('、')} 之一：${String(categoryId)}`)
   }
   const categories = Array.isArray(doc.categories) ? doc.categories : []
   const category = categories.find((item) => item?.id === categoryId)
@@ -301,17 +301,6 @@ export function nextDesktopBandStart(category, batchPrefix) {
   return maxY < 0 ? 0 : maxY + 2
 }
 
-export function nextAllViewBandStart(doc, batchPrefix) {
-  let maxY = -1
-  const items = Array.isArray(doc.allView?.items) ? doc.allView.items : []
-  for (const item of items) {
-    if (!isPlainObject(item.layout) || !Number.isSafeInteger(item.layout.y)) continue
-    if (isRecordOfBatch(item, batchPrefix, 'itemId')) continue
-    if (item.layout.y > maxY) maxY = item.layout.y
-  }
-  return maxY < 0 ? 0 : maxY + 2
-}
-
 export function findGroup(category, groupId) {
   return category.groups.find((group) => group.id === groupId) ?? null
 }
@@ -406,15 +395,20 @@ export function ensureItem(doc, categoryId, item, options = {}) {
   }
 
   assertPlainObject(item.target, `条目 ${item.id} 的 target`)
-  if (item.target.kind !== categoryId) {
+  const targetKind = item.target.kind
+  if (categoryId === 'all') {
+    if (!CONCRETE_CATEGORY_IDS.includes(targetKind)) {
+      throw new TestDataError(`条目 ${item.id} 的 target.kind 必须是 ${CONCRETE_CATEGORY_IDS.join('、')} 之一`)
+    }
+  } else if (targetKind !== categoryId) {
     throw new TestDataError(`条目 ${item.id} 的 target.kind 必须与分类 ${categoryId} 一致`)
   }
   let target
-  if (categoryId === 'url') {
+  if (targetKind === 'url') {
     target = { kind: 'url', url: assertHttpUrl(item.target.url, `条目 ${item.id} 的 target.url`) }
   } else {
     target = {
-      kind: categoryId,
+      kind: targetKind,
       path: assertHostIndependentPath(item.target.path, `条目 ${item.id} 的 target.path`),
     }
   }
@@ -475,7 +469,7 @@ export function ensureItem(doc, categoryId, item, options = {}) {
   return { created: true }
 }
 
-// 确保 UI 状态指向真实存在的聚合视图与分组，避免侧车读取时拒绝整份数据。
+// 确保 UI 状态指向真实存在的分类与分组，避免侧车读取时拒绝整份数据。
 export function ensureUIState(doc) {
   assertPlainObject(doc.uiState, '数据文件 uiState')
   if (!VIEW_CATEGORY_ORDER.includes(doc.uiState.activeCategoryId)) {
@@ -484,7 +478,7 @@ export function ensureUIState(doc) {
   const groupMap = isPlainObject(doc.uiState.groupIdByCategory) ? doc.uiState.groupIdByCategory : {}
   const nextMap = {}
   for (const categoryId of VIEW_CATEGORY_ORDER) {
-    const category = categoryId === 'all' ? doc.allView : findCategory(doc, categoryId)
+    const category = findCategory(doc, categoryId)
     const current = groupMap[categoryId]
     nextMap[categoryId] =
       typeof current === 'string' && findGroup(category, current)
@@ -492,8 +486,8 @@ export function ensureUIState(doc) {
         : category.groups[0]?.id ?? ''
   }
   doc.uiState.groupIdByCategory = nextMap
-  if (!CONCRETE_CATEGORY_IDS.includes(doc.activeCategoryId)) {
-    doc.activeCategoryId = 'folder'
+  if (!VIEW_CATEGORY_ORDER.includes(doc.activeCategoryId)) {
+    doc.activeCategoryId = 'all'
   }
   return doc.uiState
 }

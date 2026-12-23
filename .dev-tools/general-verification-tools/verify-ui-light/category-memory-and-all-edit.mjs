@@ -1,8 +1,14 @@
 // End-to-end verification of:
 // 1. Active category memory across reloads for all 4 categories (all / folder / url / file),
 //    including rapid consecutive category switching without race poisoning.
-// 2. Right-click editing of both desktop and container-member items in "全部" view,
-//    verifying live sync to "全部" and the source category without corrupting placement.
+// 2. Complete isomorphism of "全部" category:
+//    - Right-click desktop blank -> "新建" enabled -> create folder item directly with type selector.
+//    - Top-bar "新增" -> switch target type to "网址" -> create URL item directly.
+//    - In-place clipboard paste of URL in "全部" stays in "全部" and auto-fetches metadata.
+//    - Right-click container blank -> "新建" enabled -> create file item directly inside container.
+//    - Right-click edit of desktop & container items in "全部" with group selector present.
+//    - Auxiliary "选择图标" imports independent copies; editing/deleting in "全部" ("删除" / "确认删除")
+//      never mutates or deletes the original item in the source category.
 // Each browser step runs through the native CDP page driver.
 
 async function selectCategoryStep(page, { label }) {
@@ -11,12 +17,12 @@ async function selectCategoryStep(page, { label }) {
     expected => {
       const btn = document.querySelector(`button[aria-label="${expected}"]`)
       const main = document.querySelector('main')
-      const addOrSelect = Array.from(document.querySelectorAll('button')).find(el => ['选择图标', '新增'].includes((el.textContent || '').trim()))
+      const addBtn = Array.from(document.querySelectorAll('button')).find(el => (el.textContent || '').trim() === '新增')
       const alert = document.querySelector('[data-toast][role="alert"], [data-toast] [role="alert"], .MuiAlert-standardError')
       if (alert) throw new Error(`切换分类出现错误提示：${(alert.textContent || '').trim()}`)
       return btn?.getAttribute('aria-pressed') === 'true'
         && main?.dataset.phase === 'ready'
-        && Boolean(addOrSelect && !addOrSelect.disabled)
+        && Boolean(addBtn && !addBtn.disabled)
     },
     label,
   )
@@ -44,18 +50,33 @@ async function rapidSwitchToCategoryStep(page, { sequence }) {
     expected => {
       const btn = document.querySelector(`button[aria-label="${expected}"]`)
       const main = document.querySelector('main')
-      const addOrSelect = Array.from(document.querySelectorAll('button')).find(el => ['选择图标', '新增'].includes((el.textContent || '').trim()))
+      const addBtn = Array.from(document.querySelectorAll('button')).find(el => (el.textContent || '').trim() === '新增')
       const alert = document.querySelector('[data-toast][role="alert"], [data-toast] [role="alert"], .MuiAlert-standardError')
       if (alert) throw new Error(`快速切分类出现错误提示：${(alert.textContent || '').trim()}`)
       return btn?.getAttribute('aria-pressed') === 'true'
         && main?.dataset.phase === 'ready'
-        && Boolean(addOrSelect && !addOrSelect.disabled)
+        && Boolean(addBtn && !addBtn.disabled)
     },
     finalLabel,
   )
 }
 
-async function verifyAllViewEditStep(page, { initialName, desktopEditedName, containerEditedName, containerName, folderPath }) {
+async function verifyAllIsomorphismStep(page, params) {
+  const {
+    website,
+    rightClickDirName,
+    rightClickDirPath,
+    topBarUrlName,
+    desktopEditedName,
+    containerName,
+    containerFileName,
+    containerFilePath,
+    containerEditedName,
+    independentSrcName,
+    independentSrcPath,
+    independentAllRenamed,
+  } = params
+
   const button = name => page.getByRole('button', { name, exact: true })
   const dialog = page.getByRole('dialog')
   const waitCategory = async expected => {
@@ -63,60 +84,76 @@ async function verifyAllViewEditStep(page, { initialName, desktopEditedName, con
       label => {
         const btn = document.querySelector(`button[aria-label="${label}"]`)
         const main = document.querySelector('main')
-        const addOrSelect = Array.from(document.querySelectorAll('button')).find(el => ['选择图标', '新增'].includes((el.textContent || '').trim()))
+        const addBtn = Array.from(document.querySelectorAll('button')).find(el => (el.textContent || '').trim() === '新增')
         const alert = document.querySelector('[data-toast][role="alert"], [data-toast] [role="alert"], .MuiAlert-standardError')
         if (alert) throw new Error(`分类操作出现错误提示：${(alert.textContent || '').trim()}`)
         return btn?.getAttribute('aria-pressed') === 'true'
           && main?.dataset.phase === 'ready'
-          && Boolean(addOrSelect && !addOrSelect.disabled)
+          && Boolean(addBtn && !addBtn.disabled)
       },
       expected,
     )
   }
 
-  // 1. Add a folder item in "文件夹" category so we can test editing it from "全部".
-  await page.locator('button[aria-label="文件夹"]').click()
-  await waitCategory('文件夹')
-  await button('新增').click()
-  await dialog.waitFor()
-  await dialog.getByLabel('名称').fill(initialName)
-  await dialog.getByLabel('路径').fill(folderPath)
-  await dialog.getByRole('button', { name: '添加', exact: true }).click()
-  await dialog.waitFor({ state: 'hidden' })
-  await page.locator(`[aria-label="打开：${initialName}"]`).first().waitFor()
-
-  // 2. Switch to "全部", select the item into current group via "选择图标".
+  // Switch to "全部".
   await page.locator('button[aria-label="全部"]').click()
   await waitCategory('全部')
-  await button('选择图标').click()
-  await dialog.waitFor()
-  const checkbox = dialog.getByLabel(`选择${initialName}`, { exact: true })
-  await checkbox.waitFor()
-  await checkbox.check()
-  await dialog.getByRole('button', { name: '保存选择', exact: true }).click()
-  await dialog.waitFor({ state: 'hidden' })
-  const desktopTile = page.locator(`[aria-label="打开：${initialName}"]`).first()
-  await desktopTile.waitFor()
 
-  // 3. Right-click desktop icon in "全部" -> click "编辑" -> edit name and pick a color icon.
-  await desktopTile.click({ button: 'right' })
-  const editMenuItem = page.getByRole('menuitem', { name: '编辑', exact: true })
-  await editMenuItem.waitFor()
-  await editMenuItem.click()
-  await dialog.waitFor()
-  await dialog.getByText('编辑文件夹', { exact: true }).waitFor()
-  await dialog.getByText('同步更新原「文件夹」分类及「全部」中的引用', { exact: false }).waitFor()
-  if (await dialog.locator('#folder-dialog-group-label').count()) {
-    throw new Error('「全部」视图编辑弹窗不应展示具体分类的所属分类页选择器')
+  // a. Right-click desktop blank in "全部" -> "新建" enabled -> create folder item directly.
+  await page.evaluate(() => {
+    const section = document.querySelector('section[aria-label="全部收藏图标布局"]')
+    const surface = section?.firstElementChild || section || document.querySelector('main')
+    if (!surface) throw new Error('未找到「全部」桌面空白画布')
+    const rect = surface.getBoundingClientRect()
+    const event = new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+      clientX: Math.max(rect.left + 20, rect.right - 32),
+      clientY: Math.max(rect.top + 20, rect.bottom - 32),
+    })
+    surface.dispatchEvent(event)
+  })
+  const desktopNewMenuItem = page.getByRole('menuitem', { name: '新建', exact: true })
+  await desktopNewMenuItem.waitFor()
+  if (!(await desktopNewMenuItem.isEnabled())) {
+    throw new Error('「全部」桌面空白右键菜单的「新建」被禁用')
   }
-  await dialog.getByLabel('名称').fill(desktopEditedName)
-  await dialog.locator('button[aria-label^="使用颜色 "]').first().click()
-  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await desktopNewMenuItem.click()
+  await dialog.waitFor()
+  await dialog.locator('[aria-label="收藏类型"]').waitFor()
+  await dialog.getByLabel('名称').fill(rightClickDirName)
+  await dialog.getByLabel('路径').fill(rightClickDirPath)
+  await dialog.getByRole('button', { name: '添加', exact: true }).click()
   await dialog.waitFor({ state: 'hidden' })
-  const editedDesktopTile = page.locator(`[aria-label="打开：${desktopEditedName}"]`).first()
-  await editedDesktopTile.waitFor()
+  await page.locator(`[aria-label="打开：${rightClickDirName}"]`).first().waitFor()
 
-  // 4. Create a container in "全部", move the icon into it, open the container, and edit from inside.
+  // b. Top-bar "新增" in "全部" -> toggle 收藏类型 to "网址" -> create URL item directly.
+  await button('新增').click()
+  await dialog.waitFor()
+  await dialog.locator('[aria-label="收藏类型"] button[aria-label="网址"]').click()
+  await dialog.getByLabel('名称').fill(topBarUrlName)
+  await dialog.locator('input[placeholder*="https://"]').fill(`${website}/one`)
+  await dialog.getByRole('button', { name: '添加', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  await page.locator(`[aria-label="打开：${topBarUrlName}"]`).first().waitFor()
+
+  // c. In-place clipboard paste of URL while in "全部" -> stays in "全部" & auto-fetches metadata.
+  await waitCategory('全部')
+  await page.evaluate(url => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/plain', url)
+    const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData })
+    document.body.dispatchEvent(event)
+    if (!event.defaultPrevented) throw new Error('「全部」中粘贴网址事件未被处理')
+  }, `${website}/two`)
+  await page.locator('button[aria-label="全部"][aria-pressed="true"]').waitFor()
+  await page.locator('[aria-label="打开：网页乙"]').first().locator('img').waitFor()
+  if (await page.locator('button[aria-label="全部"]').getAttribute('aria-pressed') !== 'true') {
+    throw new Error('在「全部」中粘贴网址后意外跳转到了其他分类')
+  }
+
+  // d. Create container in "全部", open it, right-click container blank -> "新建" enabled -> add file item inside container.
   await button('收纳夹').click()
   await dialog.waitFor()
   await dialog.getByLabel('名称').fill(containerName)
@@ -124,49 +161,120 @@ async function verifyAllViewEditStep(page, { initialName, desktopEditedName, con
   await dialog.waitFor({ state: 'hidden' })
   await page.locator(`[aria-label="打开：${containerName}"]`).first().waitFor()
 
-  await editedDesktopTile.click({ button: 'right' })
-  await page.locator('[aria-labelledby="context-container-label"]').click()
-  await page.getByRole('option', { name: containerName, exact: true }).click()
-  await page.locator('[role="menu"]').waitFor({ state: 'hidden' })
-
   await page.locator(`[aria-label="打开：${containerName}"]`).first().click()
   const containerDialog = page.locator('[role="dialog"][aria-labelledby="container-overlay-title"]')
   await containerDialog.waitFor()
-  const inBoxTile = containerDialog.locator(`[aria-label="打开：${desktopEditedName}"]`).first()
-  await inBoxTile.waitFor()
+  await containerDialog.getByText('这个收纳夹还是空的', { exact: true }).click({ button: 'right' })
+  const containerNewMenuItem = page.getByRole('menuitem', { name: '新建', exact: true })
+  await containerNewMenuItem.waitFor()
+  if (!(await containerNewMenuItem.isEnabled())) {
+    throw new Error('「全部」收纳夹空白右键菜单的「新建」被禁用')
+  }
+  await containerNewMenuItem.click()
 
-  await inBoxTile.click({ button: 'right' })
+  const addInBoxDialog = page.getByRole('dialog').filter({ hasText: '保存常用' })
+  await addInBoxDialog.waitFor()
+  await addInBoxDialog.locator('[aria-label="收藏类型"] button[aria-label="文件"]').click()
+  await addInBoxDialog.getByLabel('名称').fill(containerFileName)
+  await addInBoxDialog.getByLabel('路径').fill(containerFilePath)
+  await addInBoxDialog.getByRole('button', { name: '添加', exact: true }).click()
+  await addInBoxDialog.waitFor({ state: 'hidden' })
+  const inBoxFileTile = containerDialog.locator(`[aria-label="打开：${containerFileName}"]`).first()
+  await inBoxFileTile.waitFor()
+
+  // e. Edit container item & desktop item in "全部" — verify group selector (#folder-dialog-group-label) IS present.
+  await inBoxFileTile.click({ button: 'right' })
   const editInBoxMenuItem = page.getByRole('menuitem', { name: '编辑', exact: true })
   await editInBoxMenuItem.waitFor()
   await editInBoxMenuItem.click()
-
-  const editDialog = page.getByRole('dialog').filter({ hasText: '编辑文件夹' })
-  await editDialog.waitFor()
-  await editDialog.getByLabel('名称').fill(containerEditedName)
-  await editDialog.getByRole('button', { name: '保存', exact: true }).click()
-  await editDialog.waitFor({ state: 'hidden' })
-
-  // Container overlay stays open and immediately shows the updated item name.
+  const editInBoxDialog = page.getByRole('dialog').filter({ hasText: '编辑文件' })
+  await editInBoxDialog.waitFor()
+  if ((await editInBoxDialog.locator('#folder-dialog-group-label').count()) !== 1) {
+    throw new Error('「全部」夹内编辑弹窗缺少所属分类页选择器')
+  }
+  await editInBoxDialog.getByLabel('名称').fill(containerEditedName)
+  await editInBoxDialog.getByRole('button', { name: '保存', exact: true }).click()
+  await editInBoxDialog.waitFor({ state: 'hidden' })
   await containerDialog.locator(`[aria-label="打开：${containerEditedName}"]`).first().waitFor()
   await page.keyboard.press('Escape')
   await containerDialog.waitFor({ state: 'hidden' })
 
-  // 5. Switch to source category "文件夹" and verify the edit synced back to source item.
+  const desktopTile = page.locator(`[aria-label="打开：${rightClickDirName}"]`).first()
+  await desktopTile.click({ button: 'right' })
+  const editDesktopMenuItem = page.getByRole('menuitem', { name: '编辑', exact: true })
+  await editDesktopMenuItem.waitFor()
+  await editDesktopMenuItem.click()
+  await dialog.waitFor()
+  if ((await dialog.locator('#folder-dialog-group-label').count()) !== 1) {
+    throw new Error('「全部」桌面编辑弹窗缺少所属分类页选择器')
+  }
+  await dialog.getByLabel('名称').fill(desktopEditedName)
+  await dialog.locator('button[aria-label^="使用颜色 "]').first().click()
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  await page.locator(`[aria-label="打开：${desktopEditedName}"]`).first().waitFor()
+
+  // f. Import from "文件夹" via "选择图标" -> edit & delete in "全部" -> verify original in "文件夹" is completely untouched.
   await page.locator('button[aria-label="文件夹"]').click()
   await waitCategory('文件夹')
-  await page.locator(`[aria-label="打开：${containerEditedName}"]`).first().waitFor()
+  await button('新增').click()
+  await dialog.waitFor()
+  await dialog.getByLabel('名称').fill(independentSrcName)
+  await dialog.getByLabel('路径').fill(independentSrcPath)
+  await dialog.getByRole('button', { name: '添加', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  await page.locator(`[aria-label="打开：${independentSrcName}"]`).first().waitFor()
 
-  // Switch back to "全部" for final reload persistence check.
+  await page.locator('button[aria-label="全部"]').click()
+  await waitCategory('全部')
+  await button('选择图标').click()
+  await dialog.waitFor()
+  const checkbox = dialog.getByLabel(`选择${independentSrcName}`, { exact: true })
+  await checkbox.waitFor()
+  await checkbox.check()
+  await dialog.getByRole('button', { name: '导入到当前分组', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  const importedTile = page.locator(`[aria-label="打开：${independentSrcName}"]`).first()
+  await importedTile.waitFor()
+
+  await importedTile.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
+  await dialog.waitFor()
+  await dialog.getByLabel('名称').fill(independentAllRenamed)
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  const renamedImportedTile = page.locator(`[aria-label="打开：${independentAllRenamed}"]`).first()
+  await renamedImportedTile.waitFor()
+
+  await renamedImportedTile.click({ button: 'right' })
+  const deleteMenuItem = page.getByRole('menuitem', { name: '删除', exact: true })
+  await deleteMenuItem.waitFor()
+  if ((await page.getByRole('menuitem', { name: '从全部移除', exact: true }).count()) > 0) {
+    throw new Error('「全部」右键菜单仍残留旧版「从全部移除」文案')
+  }
+  await deleteMenuItem.click()
+  await dialog.waitFor()
+  await dialog.getByRole('button', { name: '确认删除', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  await renamedImportedTile.waitFor({ state: 'hidden' })
+
+  // Verify source item in "文件夹" kept its original name and was never modified or deleted.
+  await page.locator('button[aria-label="文件夹"]').click()
+  await waitCategory('文件夹')
+  await page.locator(`[aria-label="打开：${independentSrcName}"]`).first().waitFor()
+
+  // Switch back to "全部" for reload persistence check.
   await page.locator('button[aria-label="全部"]').click()
   await waitCategory('全部')
 }
 
-async function verifyAllViewRestoredContainerItemStep(page, { containerName, containerEditedName }) {
+async function verifyAllRestoredAfterReloadStep(page, { desktopEditedName, containerName, containerEditedName }) {
   await page.waitForFunction(() => {
     const btn = document.querySelector('button[aria-label="全部"]')
     const main = document.querySelector('main')
     return btn?.getAttribute('aria-pressed') === 'true' && main?.dataset.phase === 'ready'
   })
+  await page.locator(`[aria-label="打开：${desktopEditedName}"]`).first().waitFor()
   await page.locator(`[aria-label="打开：${containerName}"]`).first().click()
   const containerDialog = page.locator('[role="dialog"][aria-labelledby="container-overlay-title"]')
   await containerDialog.waitFor()
@@ -175,7 +283,7 @@ async function verifyAllViewRestoredContainerItemStep(page, { containerName, con
   await containerDialog.waitFor({ state: 'hidden' })
 }
 
-export async function verifyCategoryMemoryAndAllEdit({ driver, reload, steps }) {
+export async function verifyCategoryMemoryAndAllEdit({ driver, reload, steps, website }) {
   // 1. Rapid switch across all 4 categories ending on "全部" -> reload -> must stay on "全部".
   await driver.step(rapidSwitchToCategoryStep, { sequence: ['网址', '文件夹', '文件', '全部'] })
   await reload()
@@ -189,16 +297,24 @@ export async function verifyCategoryMemoryAndAllEdit({ driver, reload, steps }) 
   }
   steps.push('category-memory-all-four-persisted')
 
-  // 3. Verify right-click edit in "全部" for desktop and container items + source sync + reload.
-  const names = {
-    initialName: '全部编辑原目录',
+  // 3. Verify complete isomorphism in "全部": direct create (desktop & container blank, top-bar, paste),
+  //    edit with group selector, auxiliary import independence, and reload persistence.
+  const params = {
+    website,
+    rightClickDirName: '全部右键目录',
+    rightClickDirPath: 'E:\\FoldersVerify\\AllRightClickDir',
+    topBarUrlName: '全部顶部网址',
     desktopEditedName: '全部桌面已编辑',
-    containerEditedName: '全部夹内已编辑',
     containerName: '全部编辑测试夹',
-    folderPath: 'E:\\FoldersVerify\\AllEditDemo',
+    containerFileName: '全部夹内文件',
+    containerFilePath: 'E:\\FoldersVerify\\AllInBoxFile.txt',
+    containerEditedName: '全部夹内文件已改',
+    independentSrcName: '独立原目录',
+    independentSrcPath: 'E:\\FoldersVerify\\IndependentSrc',
+    independentAllRenamed: '全部独立改名',
   }
-  await driver.step(verifyAllViewEditStep, names)
+  await driver.step(verifyAllIsomorphismStep, params)
   await reload()
-  await driver.step(verifyAllViewRestoredContainerItemStep, names)
-  steps.push('all-view-item-edit-desktop-and-container')
+  await driver.step(verifyAllRestoredAfterReloadStep, params)
+  steps.push('all-category-isomorphism-verified')
 }

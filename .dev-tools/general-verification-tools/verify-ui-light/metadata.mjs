@@ -1,5 +1,14 @@
 // Runs via native CDP page driver. Dispatch paste on the isolated document, never change the user's OS clipboard.
 export async function pasteURLs(page, { base }) {
+  await page.locator('button[aria-label="网址"]').click()
+  await page.waitForFunction(() => {
+    const btn = document.querySelector('button[aria-label="网址"]')
+    const main = document.querySelector('main')
+    const addBtn = Array.from(document.querySelectorAll('button')).find(el => (el.textContent || '').trim() === '新增')
+    return btn?.getAttribute('aria-pressed') === 'true'
+      && main?.dataset.phase === 'ready'
+      && Boolean(addBtn && !addBtn.disabled)
+  })
   await page.evaluate(urls => {
     for (const text of urls) {
       const clipboardData = new DataTransfer()

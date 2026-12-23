@@ -430,6 +430,7 @@ async function runVerification(options) {
     await verifyCategoryMemoryAndAllEdit({
       driver,
       steps: report.steps,
+      website,
       reload: () => doReload('分类记忆重载后主界面就绪'),
     })
     log('四分类切换记忆与「全部」桌面/收纳夹内图标编辑验收通过')

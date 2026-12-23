@@ -72,20 +72,19 @@ node .dev-tools/eucli-testdata/cli.mjs clean --out "$env:TEMP\eucli-demo" --json
 {
   "groups": [{ "categoryId": "folder", "id": "custom-group-1", "name": "自定义分组" }],
   "items": [{
-    "categoryId": "folder",
+    "categoryId": "all",
     "id": "custom-item-1",
     "name": "自定义收藏",
     "target": { "kind": "folder", "path": "placeholder/custom/item-1" },
-    "groupId": "custom-group-1",
+    "groupId": "default",
     "layout": { "x": 40, "y": 40 }
-  }],
-  "allView": [{ "categoryId": "folder", "itemId": "custom-item-1", "layout": { "x": 42, "y": 42 } }]
+  }]
 }
 ```
 
-- 顶层只允许 `groups`、`items`、`allView`，至少一个数组非空；
-- `items[].target.kind` 必须与 `categoryId` 一致；`folder` / `file` 的 `path` 拒绝宿主机绝对路径，`url` 只接受 http 或 https；
-- `allView` 是聚合桌面标记，引用条目必须已存在（可在同一规格的 `items` 中定义）；
+- 顶层只允许 `groups`、`items`，至少一个数组非空；
+- `categoryId` 支持全部四个同构分类（`all`、`folder`、`url`、`file`）；
+- `items[].target.kind` 在 `all` 下支持 `folder`、`url`、`file`，其余分类必须与 `categoryId` 一致；`folder` / `file` 的 `path` 拒绝宿主机绝对路径，`url` 只接受 http 或 https；
 - 未显式提供 `pageOrder` 时按规格内位置派生；同一规格跨批次重复注入会按显式 ID 幂等跳过，同 ID 异内容立即报错。
 
 ## corrupt-and-legacy 变体

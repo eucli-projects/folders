@@ -9,7 +9,6 @@ import {
   ensureItem,
   ensureUIState,
   findCategory,
-  nextAllViewBandStart,
   nextDesktopBandStart,
   readDataDoc,
   writeDataDoc,
@@ -136,21 +135,6 @@ function mergeWallpaperDesktop(desktop, presets) {
   }
 }
 
-function ensureAllViewItem(doc, { categoryId, itemId, pageOrder, layoutX, layoutY }) {
-  const items = doc.allView.items
-  if (items.some((item) => item.categoryId === categoryId && item.itemId === itemId)) {
-    return false
-  }
-  items.push({
-    groupId: doc.uiState.groupIdByCategory.all,
-    categoryId,
-    itemId,
-    pageOrder,
-    layout: { x: layoutX, y: layoutY },
-  })
-  return true
-}
-
 export const collectionsShowcaseTopic = {
   name: 'collections-showcase',
   category: 'curated',
@@ -167,9 +151,8 @@ export const collectionsShowcaseTopic = {
       icons: 0,
       wallpaperAssets: assets.wallpapers.length,
       wallpaperPresets: 0,
-      allViewItems: 0,
     }
-    const itemIdsByCategory = new Map()
+    const itemsByCategory = new Map()
     // 页序只由批次序号与批内计划位置派生，与目录当前内容无关：
     // 同一批次重试必须得到完全一致的记录，才能幂等共存。
     const pageOrderBase = (context.batchIndex - 1) * 1000
@@ -179,7 +162,7 @@ export const collectionsShowcaseTopic = {
       totals.groups += plan.groupNames.length
       totals.containers += plan.containerCount
       totals.items += plan.itemCount
-      const itemIds = []
+      const createdItems = []
       const bandStart = nextDesktopBandStart(category, context.batchPrefix)
       let localOrder = 0
 
@@ -251,31 +234,42 @@ export const collectionsShowcaseTopic = {
         }
 
         ensureItem(doc, plan.categoryId, item)
-        itemIds.push(item.id)
+        createdItems.push(item)
       }
 
-      itemIdsByCategory.set(plan.categoryId, itemIds)
+      itemsByCategory.set(plan.categoryId, createdItems)
       mergeWallpaperDesktop(category.desktop, wallpaperPresets)
     }
 
-    mergeWallpaperDesktop(doc.allView.desktop, wallpaperPresets)
+    const allCategory = findCategory(doc, 'all')
+    mergeWallpaperDesktop(allCategory.desktop, wallpaperPresets)
     totals.wallpaperPresets = wallpaperPresets.length * (CATEGORY_PLANS.length + 1)
-    const allViewBandStart = nextAllViewBandStart(doc, context.batchPrefix)
+    const allBandStart = nextDesktopBandStart(allCategory, context.batchPrefix)
+    const allGroupId = doc.uiState.groupIdByCategory.all || allCategory.groups[0]?.id || 'default'
 
     for (const [index, ref] of ALL_VIEW_PLAN.entries()) {
-      const itemId = itemIdsByCategory.get(ref.categoryId)?.[ref.itemIndex]
-      if (!itemId) {
-        throw new TestDataError(`聚合视图引用缺失：${ref.categoryId}[${ref.itemIndex}]`)
+      const source = itemsByCategory.get(ref.categoryId)?.[ref.itemIndex]
+      if (!source) {
+        throw new TestDataError(`全部分类演示源条目缺失：${ref.categoryId}[${ref.itemIndex}]`)
       }
-      if (ensureAllViewItem(doc, {
-        categoryId: ref.categoryId,
-        itemId,
-        pageOrder: (context.batchIndex - 1) * 1000 + index,
-        layoutX: (index % 5) * 2,
-        layoutY: allViewBandStart,
-      })) {
-        totals.allViewItems += 1
+      const allItem = {
+        id: batchId(context.batchPrefix, 'itm', 'all', index + 1),
+        name: source.name,
+        target: { ...source.target },
+        groupId: allGroupId,
+        pageOrder: pageOrderBase + index,
+        createdAt: context.baseTimeISO,
+        updatedAt: context.baseTimeISO,
+        createdAtMs: context.baseTimeMs,
+        updatedAtMs: context.baseTimeMs,
+        layout: { x: (index % 5) * 2, y: allBandStart },
       }
+      if (source.icon !== undefined) {
+        allItem.icon = { ...source.icon }
+        totals.icons += 1
+      }
+      ensureItem(doc, 'all', allItem)
+      totals.items += 1
     }
 
     ensureUIState(doc)

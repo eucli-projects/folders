@@ -22,7 +22,7 @@ import {
   samePath,
   waitForCondition,
 } from '../../common/localinst/index.mjs'
-import { DATA_FILE, CONCRETE_CATEGORY_IDS } from '../../eucli-testdata/engine/data-io.mjs'
+import { DATA_FILE, CONCRETE_CATEGORY_IDS, VIEW_CATEGORY_ORDER } from '../../eucli-testdata/engine/data-io.mjs'
 import { stableStringify } from '../../eucli-testdata/engine/validation.mjs'
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url)
@@ -37,6 +37,7 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 const E2E_MARKER = 'verified-ok'
 const INJECT_GROUP_ID = 'e2e-marker-group'
 const INJECT_ITEM_ID = 'e2e-marker-item'
+const INJECT_ALL_ITEM_ID = 'e2e-marker-all-item'
 const INJECT_SPEC = {
   groups: [{ categoryId: 'folder', id: INJECT_GROUP_ID, name: '端到端标记分组' }],
   items: [
@@ -49,8 +50,16 @@ const INJECT_SPEC = {
       pageOrder: 999,
       layout: { x: 60, y: 60 },
     },
+    {
+      categoryId: 'all',
+      id: INJECT_ALL_ITEM_ID,
+      name: `全部端到端标记条目-${E2E_MARKER}`,
+      target: { kind: 'folder', path: 'placeholder/e2e-marker-all' },
+      groupId: 'default',
+      pageOrder: 999,
+      layout: { x: 70, y: 70 },
+    },
   ],
-  allView: [{ categoryId: 'folder', itemId: INJECT_ITEM_ID, layout: { x: 70, y: 70 } }],
 }
 
 const WALLPAPER_ASSET_PATTERN = /^wallpapers\/[0-9a-f]{40}\.png$/u
@@ -160,10 +169,17 @@ function assertItemVector(items, categoryId, label) {
     assert(isPlainObject(item), `${label} 含非对象条目`)
     assert(typeof item.id === 'string' && item.id !== '', `${label} 条目缺少 id`)
     assert(isPlainObject(item.target), `${label} 条目 ${item.id} 缺少 target`)
-    assert(
-      item.target.kind === categoryId,
-      `${label} 条目 ${item.id} 的 target.kind 应为 ${categoryId}，实际 ${String(item.target.kind)}`,
-    )
+    if (categoryId === 'all') {
+      assert(
+        CONCRETE_CATEGORY_IDS.includes(item.target.kind),
+        `${label} 条目 ${item.id} 的 target.kind 非法：${String(item.target.kind)}`,
+      )
+    } else {
+      assert(
+        item.target.kind === categoryId,
+        `${label} 条目 ${item.id} 的 target.kind 应为 ${categoryId}，实际 ${String(item.target.kind)}`,
+      )
+    }
     assert(isPlainObject(item.layout) || item.containerId !== undefined, `${label} 条目 ${item.id} 缺少布局信息`)
   }
 }
@@ -184,36 +200,6 @@ export function assertCategoryMatchesFixture(view, fixtureCategory, expected) {
     items: view.items.length,
     containers: view.containers.length,
   }
-}
-
-export function assertAllViewMatchesFixture(view, doc, expected) {
-  assert(isPlainObject(view), '聚合视图结果不是对象')
-  assert(view.id === 'all', `聚合视图 id 应为 all，实际 ${String(view.id)}`)
-  assert(view.schemaVersion === expected.dataSchemaVersion, '聚合视图 schemaVersion 与生成数据不一致')
-  assert(view.dataVersion === expected.dataVersion, '聚合视图 dataVersion 与生成数据不一致')
-  assert(Array.isArray(view.items), '聚合视图 items 不是数组')
-  assert(
-    view.items.length === doc.allView.items.length,
-    `聚合视图条目数应为 ${doc.allView.items.length}，实际 ${view.items.length}`,
-  )
-  assert(sameJson(view.groups, doc.allView.groups), '聚合视图分组与生成数据不一致')
-  const expectedRefs = new Map(
-    doc.allView.items.map((item) => [`${item.groupId}:${item.categoryId}:${item.itemId}`, item]),
-  )
-  for (const item of view.items) {
-    const key = `${item.groupId}:${item.sourceCategoryId}:${item.sourceItemId}`
-    const ref = expectedRefs.get(key)
-    expectedRefs.delete(key)
-    assert(ref !== undefined, `聚合视图包含未知来源条目：${key}`)
-    assert(
-      item.pageOrder === ref.pageOrder,
-      `聚合视图条目 ${key} 的 pageOrder 不一致：${item.pageOrder} ≠ ${ref.pageOrder}`,
-    )
-    assert(sameJson(item.layout, ref.layout), `聚合视图条目 ${key} 的 layout 不一致`)
-    assert(CONCRETE_CATEGORY_IDS.includes(item.sourceCategoryId), `聚合视图条目来源分类非法：${key}`)
-  }
-  assert(sameJson(view.desktop, doc.allView.desktop), '聚合视图 desktop 与生成数据不一致')
-  return { allViewItems: view.items.length }
 }
 
 export function assertMarkerPresent(view) {
@@ -245,10 +231,7 @@ export function assertWallpaperDeckPayload(deck, doc) {
   const assetIds = []
   for (const [index, entry] of deck.categories.entries()) {
     assert(entry.categoryId === doc.categoryOrder[index], `壁纸 deck 分类顺序错误：${String(entry.categoryId)}`)
-    const wallpaper =
-      entry.categoryId === 'all'
-        ? doc.allView.desktop.wallpaper
-        : categoryById.get(entry.categoryId)?.desktop.wallpaper
+    const wallpaper = categoryById.get(entry.categoryId)?.desktop.wallpaper
     assert(wallpaper !== undefined && wallpaper !== null, `壁纸 deck 缺少分类壁纸：${entry.categoryId}`)
     assert(
       sameJson(entry.wallpaper, wallpaper),
@@ -517,13 +500,13 @@ async function waitForDevEndpoint(port, expectedDataDir, harness) {
 }
 
 function assertFixtureCounts(doc, presetCounts, injectCounts) {
-  const concrete = CONCRETE_CATEGORY_IDS.map((categoryId) => doc.categories.find((item) => item.id === categoryId))
-  const groupTotal = concrete.reduce(
+  const allCategories = VIEW_CATEGORY_ORDER.map((categoryId) => doc.categories.find((item) => item.id === categoryId))
+  const groupTotal = allCategories.reduce(
     (sum, category) => sum + category.groups.filter((group) => group.id !== 'default').length,
     0,
   )
-  const containerTotal = concrete.reduce((sum, category) => sum + category.containers.length, 0)
-  const itemTotal = concrete.reduce((sum, category) => sum + category.items.length, 0)
+  const containerTotal = allCategories.reduce((sum, category) => sum + category.containers.length, 0)
+  const itemTotal = allCategories.reduce((sum, category) => sum + category.items.length, 0)
   assert(
     groupTotal === presetCounts.groups + injectCounts.groups,
     `分类分组总数 ${groupTotal} 与主题计数 ${presetCounts.groups + injectCounts.groups} 不一致`,
@@ -536,15 +519,10 @@ function assertFixtureCounts(doc, presetCounts, injectCounts) {
     itemTotal === presetCounts.items + injectCounts.items,
     `分类条目总数 ${itemTotal} 与主题计数 ${presetCounts.items + injectCounts.items} 不一致`,
   )
-  assert(
-    doc.allView.items.length === presetCounts.allViewItems + injectCounts.allView,
-    `聚合视图条目数 ${doc.allView.items.length} 与主题计数不一致`,
-  )
   return {
     groups: groupTotal,
     containers: containerTotal,
     items: itemTotal,
-    allViewItems: doc.allView.items.length,
   }
 }
 
@@ -555,7 +533,7 @@ async function verifySidecarRpc(endpoint, fixtures) {
     recordCheck('collections.health', assertHealthPayload(health, fixtures.expected))
 
     const views = {}
-    for (const categoryId of CONCRETE_CATEGORY_IDS) {
+    for (const categoryId of VIEW_CATEGORY_ORDER) {
       const view = await requestOk(
         rpc,
         'collections.category.get',
@@ -570,14 +548,10 @@ async function verifySidecarRpc(endpoint, fixtures) {
       views[categoryId] = view
     }
 
-    const allView = await requestOk(
-      rpc,
-      'collections.category.get',
-      { categoryId: 'all' },
-      'collections.category.get(all)',
-    )
-    recordCheck('category:all', assertAllViewMatchesFixture(allView, fixtures.doc, fixtures.expected))
     recordCheck('custom-inject-marker', assertMarkerPresent(views.folder))
+    const allMarker = views.all.items.find((item) => item.id === INJECT_ALL_ITEM_ID)
+    assert(allMarker !== undefined && allMarker.name.includes(E2E_MARKER), `all 分类 custom-inject 条目缺失：${INJECT_ALL_ITEM_ID}`)
+    recordCheck('custom-inject-all-marker', { itemId: allMarker.id, name: allMarker.name })
     recordCheck('fixture-counts', assertFixtureCounts(fixtures.doc, fixtures.presetCounts, fixtures.injectCounts))
 
     const deck = await requestOk(

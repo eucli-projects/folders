@@ -114,17 +114,36 @@ func TestExternalCollectionWorkflow(t *testing.T) {
 		t.Fatal("missing identity")
 	}
 	invokeExternal(t, cfg, "item/update", control.Args{"category": "url", "id": item.ID, "name": "stale", "expected-version": g.Version}, 409)
-	ref := invokeExternal(t, cfg, "all-view/add", control.Args{"group": g.ID, "source": "url", "id": item.ID}, 200)
-	if ref.ID == "" || ref.ID == item.ID {
-		t.Fatal("reference ID missing")
+	// Direct item/add in "all" supports url, --type folder --path, and --type file --path; rejects --path without --type.
+	invokeExternal(t, cfg, "item/add", control.Args{"category": "all", "group": g.ID, "name": "缺类型", "path": `E:\Projects`}, 400)
+	directFolder := invokeExternal(t, cfg, "item/add", control.Args{"category": "all", "group": g.ID, "name": "直接目录", "type": "folder", "path": `E:\Projects`}, 200)
+	if directFolder.ID == "" {
+		t.Fatal("direct folder add in all failed")
 	}
-	renamed := invokeExternal(t, cfg, "item/update", control.Args{"category": "url", "id": item.ID, "name": "更新", "expected-version": ref.Version}, 200)
-	found := invokeExternal(t, cfg, "all-view/list?group="+g.ID, nil, 200)
+	imported := invokeExternal(t, cfg, "item/import", control.Args{"source": "url", "id": item.ID, "category": "all", "group": g.ID}, 200)
+	if imported.ID == "" || imported.ID == item.ID {
+		t.Fatal("imported ID missing")
+	}
+	renamed := invokeExternal(t, cfg, "item/update", control.Args{"category": "url", "id": item.ID, "name": "更新", "expected-version": imported.Version}, 200)
+	// Independent copy in "all" keeps its original name when source is updated.
+	found := invokeExternal(t, cfg, "item/list?category=all&group="+g.ID, nil, 200)
 	rows := found.Data.([]any)
-	if len(rows) != 1 || rows[0].(map[string]any)["name"] != "更新" || found.Version != renamed.Version {
+	if len(rows) != 2 || found.Version != renamed.Version {
 		t.Fatal(found)
 	}
-	invokeExternal(t, cfg, "all-view/remove", control.Args{"id": ref.ID, "expected-version": found.Version}, 200)
+	var copiedName string
+	for _, row := range rows {
+		m := row.(map[string]any)
+		if m["id"] == imported.ID {
+			copiedName = m["name"].(string)
+		}
+	}
+	if copiedName != "中文 文档" {
+		t.Fatalf("expected independent copy in all to retain original name, got %q", copiedName)
+	}
+	// Editing and removing inside "all" works identically to every other category.
+	editedAll := invokeExternal(t, cfg, "item/update", control.Args{"category": "all", "id": imported.ID, "name": "全部独立改名", "expected-version": found.Version}, 200)
+	invokeExternal(t, cfg, "item/remove", control.Args{"category": "all", "id": imported.ID + "," + directFolder.ID, "expected-version": editedAll.Version}, 200)
 	invokeExternal(t, cfg, "item/get?category=url&id="+item.ID, nil, 200)
 	invokeExternal(t, cfg, "item/remove", control.Args{"id": item.ID, "category": "url"}, 400)
 	box := invokeExternal(t, cfg, "container/add", control.Args{"category": "url", "group": "default", "name": "夹"}, 200)
@@ -178,27 +197,22 @@ func TestExternalErgonomicsAndBatchWorkflow(t *testing.T) {
 	// Reorder desktop entries inside 资源 (box + it2).
 	reordered := invokeExternal(t, cfg, "item/reorder", control.Args{"category": "url", "group": "资源", "order": it2.ID + "," + box.ID, "expected-version": extracted.Version[:8]}, 200)
 
-	// Copy entire group (with container 教程) to all-view without touching url.
-	mirrored := invokeExternal(t, cfg, "all-view/copy-group", control.Args{"source": "url", "source-group": "资源"}, 200)
+	// Copy entire group (with container 教程) to "all" without touching url.
+	mirrored := invokeExternal(t, cfg, "group/copy", control.Args{"source": "url", "source-group": "资源", "category": "all"}, 200)
 	mData := mirrored.Data.(map[string]any)
 	if mData["containersCreated"].(float64) != 1 || mData["itemsAdded"].(float64) != 2 {
 		t.Fatalf("unexpected copy-group reply: %+v", mirrored)
 	}
-	// Create another container directly in all-view, move container across groups in all-view.
+	// Create another container directly in "all", move container across groups in "all".
 	allBox := invokeExternal(t, cfg, "container/add", control.Args{"category": "all", "group": "资源", "name": "精选"}, 200)
 	if allBox.ID == "" {
 		t.Fatal("failed to add container in all")
 	}
 	movedBox := invokeExternal(t, cfg, "container/move", control.Args{"category": "all", "id": "精选", "group": "全部", "expected-version": allBox.Version[:8]}, 200)
-	// Duplicate source item error is localized in Chinese.
-	dup := invokeExternal(t, cfg, "all-view/add", control.Args{"group": "资源", "source": "url", "id": it1.ID}, 400)
-	if !strings.Contains(dup.Error, "已存在同一来源收藏") {
-		t.Fatalf("expected Chinese duplicate error, got: %s", dup.Error)
-	}
-	// Batch remove in all-view and verify url group/container untouched.
-	refs := invokeExternal(t, cfg, "all-view/list?group=资源", nil, 200).Data.([]any)
-	refIDs := []string{refs[0].(map[string]any)["id"].(string), refs[1].(map[string]any)["id"].(string)}
-	invokeExternal(t, cfg, "all-view/remove", control.Args{"id": strings.Join(refIDs, ","), "expected-version": movedBox.Version[:8]}, 200)
+	// Batch remove in "all" using unified item/remove and verify url group/container untouched.
+	allItems := invokeExternal(t, cfg, "item/list?category=all&group=资源", nil, 200).Data.([]any)
+	allItemIDs := []string{allItems[0].(map[string]any)["id"].(string), allItems[1].(map[string]any)["id"].(string)}
+	invokeExternal(t, cfg, "item/remove", control.Args{"category": "all", "id": strings.Join(allItemIDs, ","), "expected-version": movedBox.Version[:8]}, 200)
 	urlBoxAfter := invokeExternal(t, cfg, "container/get?category=url&id="+box.ID, nil, 200)
 	if len(urlBoxAfter.Data.(map[string]any)["items"].([]any)) != 1 || g.ID == "" || reordered.Version == "" {
 		t.Fatalf("source url modified unexpectedly: %+v", urlBoxAfter)

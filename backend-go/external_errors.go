@@ -11,8 +11,6 @@ func localizeExternalError(err error) string {
 	}
 	msg := err.Error()
 	replacements := [][2]string{
-		{"duplicate source item:", "目标分组中已存在同一来源收藏的引用:"},
-		{"source item not found:", "找不到来源收藏:"},
 		{"target group must be different", "目标分组不能与当前分组相同"},
 		{"cannot remove the last non-empty group", "最后一个非空分组不能解散"},
 		{"item group mismatch for container", "收藏与收纳夹不在同一分组:"},

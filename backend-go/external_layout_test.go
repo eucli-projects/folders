@@ -149,8 +149,8 @@ func TestExternalLayoutPreservationExportImportAndRestore(t *testing.T) {
 	box := invokeExternal(t, cfg, "container/add", control.Args{"category": "url", "group": "资源", "name": "教程", "x": "2", "y": "1"}, 200)
 	inBox := invokeExternal(t, cfg, "item/add", control.Args{"category": "url", "group": "资源", "container": "教程", "name": "手册", "url": "https://doc.example.com", "x": "3", "y": "1"}, 200)
 
-	// 1. all-view/copy-group preserves desktop item coords, container desktop coord, member containerLayout, AND whitespace!
-	cg := invokeExternal(t, cfg, "all-view/copy-group", control.Args{"source": "url", "source-group": "资源"}, 200)
+	// 1. group/copy preserves desktop item coords, container desktop coord, member containerLayout, AND whitespace!
+	cg := invokeExternal(t, cfg, "group/copy", control.Args{"source": "url", "source-group": "资源", "category": "all"}, 200)
 	allView, err := svc.readWorkspaceView("all")
 	if err != nil {
 		t.Fatal(err)
@@ -161,16 +161,17 @@ func TestExternalLayoutPreservationExportImportAndRestore(t *testing.T) {
 	allCoords := map[string]folderGridLayout{}
 	for _, it := range allView.Items {
 		if it.ContainerID != "" && it.ContainerLayout != nil {
-			allCoords["in:"+it.SourceItemID] = *it.ContainerLayout
+			allCoords["in:"+it.Target.URL] = *it.ContainerLayout
 		} else if it.Layout != nil {
-			allCoords[it.SourceItemID] = *it.Layout
+			allCoords[it.Target.URL] = *it.Layout
 		}
 	}
-	if allCoords[item1.ID] != (folderGridLayout{X: 0, Y: 0}) ||
-		allCoords[item2.ID] != (folderGridLayout{X: 4, Y: 2}) ||
-		allCoords["in:"+inBox.ID] != (folderGridLayout{X: 3, Y: 1}) {
+	if allCoords["https://a.example.com"] != (folderGridLayout{X: 0, Y: 0}) ||
+		allCoords["https://b.example.com"] != (folderGridLayout{X: 4, Y: 2}) ||
+		allCoords["in:https://doc.example.com"] != (folderGridLayout{X: 3, Y: 1}) {
 		t.Fatalf("copy-group did not preserve sparse item coords: %+v", allCoords)
 	}
+	_ = inBox
 
 	// Verify all-view supports layout/set on both references and containers!
 	allBoxID := allView.Containers[0].ID

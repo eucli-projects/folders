@@ -87,7 +87,7 @@ func readControlArgs(w http.ResponseWriter, r *http.Request) (control.Args, erro
 func collectionVersion(doc collectionsDoc) (string, error) {
 	hash := sha256.New()
 	encoder := json.NewEncoder(hash)
-	for _, part := range []any{doc.CategoryOrder, doc.Categories, doc.AllView} {
+	for _, part := range []any{doc.CategoryOrder, doc.Categories} {
 		if err := encoder.Encode(part); err != nil {
 			return "", err
 		}
@@ -98,9 +98,6 @@ func collectionVersion(doc collectionsDoc) (string, error) {
 // Compare and mutate under the same lock used by the desktop and Fast Window capability calls.
 func (svc *service) performExternal(r *http.Request, op control.Operation, a control.Args) (control.Reply, int) {
 	reply := control.Reply{Operation: op.Path, ID: a["id"], Category: a["category"]}
-	if strings.HasPrefix(op.Path, "all-view/") {
-		reply.Category = "all"
-	}
 	if op.Path == "health" {
 		reply.OK = true
 		reply.Data = map[string]any{"service": "folders", "apiVersion": 1}

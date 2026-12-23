@@ -71,7 +71,7 @@ async fn pick_data_dir(
 }
 
 #[tauri::command]
-fn pick_folder_path(app: tauri::AppHandle) -> Result<Option<String>, String> {
+async fn pick_folder_path(app: tauri::AppHandle) -> Result<Option<String>, String> {
     Ok(native_dialog::run_file_dialog(&app, |dialog| {
         dialog.set_title("选择要收藏的文件夹").pick_folder()
     })?
@@ -79,7 +79,7 @@ fn pick_folder_path(app: tauri::AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-fn pick_file_path(app: tauri::AppHandle) -> Result<Option<String>, String> {
+async fn pick_file_path(app: tauri::AppHandle) -> Result<Option<String>, String> {
     Ok(native_dialog::run_file_dialog(&app, |dialog| {
         dialog.set_title("选择要收藏的文件").pick_file()
     })?
@@ -87,7 +87,7 @@ fn pick_file_path(app: tauri::AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-fn pick_image_path(app: tauri::AppHandle) -> Result<Option<String>, String> {
+async fn pick_image_path(app: tauri::AppHandle) -> Result<Option<String>, String> {
     Ok(native_dialog::run_file_dialog(&app, |dialog| {
         dialog
             .set_title("选择图片")

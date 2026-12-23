@@ -1,12 +1,16 @@
 use std::path::{Path, PathBuf};
 
 #[tauri::command]
-pub(crate) fn system_icon_data_url(path: String) -> Result<String, String> {
-    let path = PathBuf::from(path.trim());
-    if !path.exists() {
-        return Err(format!("目标路径不存在: {}", path.display()));
-    }
-    system_icon_data_url_inner(&path)
+pub(crate) async fn system_icon_data_url(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = PathBuf::from(path.trim());
+        if !path.exists() {
+            return Err(format!("目标路径不存在: {}", path.display()));
+        }
+        system_icon_data_url_inner(&path)
+    })
+    .await
+    .map_err(|_| "系统图标读取任务异常退出".to_string())?
 }
 
 #[cfg(target_os = "windows")]

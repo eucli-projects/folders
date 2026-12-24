@@ -4,7 +4,7 @@
 
 **职责边界**
 - 负责：以分组与桌面视图管理本地文件夹、网址与文件收藏；桌面壳仅维护数据目录指针，业务数据与版本迁移由 Go sidecar 自治管理（迁移失败保留 `_migration-recovery` 恢复包，绝不覆盖重置用户数据）。
-- 不负责：维护独立外部私有发布 CLI；桌面应用与独立 CLI 的打包封装、校验与发布统一由本仓 GitHub Actions 云端发布流程（基于 `eucli-projects/release-workflows`）完成，无外部私有 CLI 依赖。
+- 不负责：维护独立外部私有发布 CLI；桌面应用与独立 CLI 的打包封装、校验与发布统一由本仓 GitHub Actions 云端发布流程（基于 `eucli-projects/fast-window-release-workflows` 与 `eucli-projects/eucli-cli-release-workflows`）完成，无外部私有 CLI 依赖。
 
 ## 发布（Release）
 
@@ -17,7 +17,7 @@
   - 正式：`gh workflow run release-cli.yml`（如需覆盖同版本产物可追加 `-f force=true`）
   - 产物发布至本仓 GitHub Releases，并自动更新 `eucli-projects/eucli-cli-release` 的 `catalog.json`。
 - **凭据说明**：本仓为组织公开仓，云端发布工作流自动继承组织级 `INDEX_REPO_TOKEN`。
-- **可选本地发布**：仅在明确要求本地执行时，使用同一套零依赖 `eucli-projects/release-workflows` 引擎（`node <release-workflows>/bin/release.mjs fw-app ...` 或 `node <release-workflows>/bin/release.mjs cli ...`），不使用已退役的旧版外部发布 CLI。
+- **可选本地发布**：仅在明确要求本地执行时，使用同一套零依赖领域发布引擎（桌面应用：`node <fast-window-release-workflows>/bin/fw-release.mjs app ...`；独立 CLI：`node <eucli-cli-release-workflows>/bin/cli-release.mjs ...`），不使用已退役的旧版外部发布 CLI。
 
 ## 导航
 

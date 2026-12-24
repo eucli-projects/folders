@@ -25,7 +25,8 @@ pnpm run apps:version:check  # 校验版本号一致性
 | --- | --- |
 | `node scripts/run-eucli-actions.mjs --list` | 查看全部可用动作名 |
 | `node scripts/run-eucli-actions.mjs verify-static` | 静态门禁：TS/ESLint/Go Lint/Clippy + 密钥扫描 + 版本一致性 |
-| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（构建脚本、前端、布局分组、Go、CLI 与联测、Rust、属性、工具、`localinst` 与 `ci-route` 自测） |
+| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（构建脚本、前端、布局分组、Go、CLI 与联测、Rust、属性、工具、`localinst`、`ci-route` 与 `dev-preview` 离线自测） |
+| `node scripts/run-eucli-actions.mjs dev-preview` | 一键拉起本地隔离桌面预览实例（详情见 [.dev-tools/dev-preview/README.md](../.dev-tools/dev-preview/README.md)） |
 | `node scripts/run-eucli-actions.mjs verify-instances` | 默认路由到云端 CI 执行实机全链路验收（未提交/未推送时拦截并提示） |
 | `node scripts/run-eucli-actions.mjs verify-instances-local` | 本机兜底：实机全链路验收（双实例自隔离、测试数据真机 RPC、轻量界面与属性探索、静默桌面实机） |
 | `node scripts/run-eucli-actions.mjs package` | 正式编译并装配 Windows 商店基础成品包（zip） |
@@ -39,6 +40,8 @@ pnpm run apps:version:check  # 校验版本号一致性
 底层 `atom-*` 原子只做一件事、可独立直调；上层 `verify-*` 仅按动作名引用并自由叠层串行编排，真实动作与契约以 `eucli-run.json` 为准。各工具的参数、用法与细节见对应说明（父只指路，子讲细节）：
 
 - [开发工具总览](../.dev-tools/README.md)
+- [本地隔离预览启动器](../.dev-tools/dev-preview/README.md)
+- [仓内自隔离与原生 CDP 共享底座](../.dev-tools/common/README.md)
 - [默认云端 CI 路由器](../.dev-tools/ci-route/README.md)
 - [长期验证原子与封装入口](../.dev-tools/general-verification-tools/README.md)
 - [测试数据生成器](../.dev-tools/eucli-testdata/README.md)
@@ -47,7 +50,7 @@ pnpm run apps:version:check  # 校验版本号一致性
 
 仓库通过 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 GitHub Actions `windows-latest` 上运行薄外壳云端验证（直接调用 `node scripts/run-eucli-actions.mjs`）：
 
-- **云端全链路自动执行**：`verify-static`（静态检查、密钥扫描、版本校验）→ `verify-unit`（全量单测、布局分组、CLI 联测、属性测试、自隔离公共层与 `ci-route` 单测）→ `package`（Windows 正式编译、元数据核验与成品 zip 打包）→ `verify-instances-local`（`runner.os == 'Windows'`，零外部依赖自隔离双实例自检、测试数据真机 RPC、无头原生 CDP 轻量界面与属性探索、静默桌面实机验收，避免触发 `ci-route` 防递归守卫）→ 上传 14 天构建产物 `folders-windows`。
+- **云端全链路自动执行**：`verify-static`（静态检查、密钥扫描、版本校验）→ `verify-unit`（全量单测、布局分组、CLI 联测、属性测试、自隔离公共层、`ci-route` 与 `dev-preview` 离线单测）→ `package`（Windows 正式编译、元数据核验与成品 zip 打包）→ `verify-instances-local`（`runner.os == 'Windows'`，零外部依赖自隔离双实例自检、测试数据真机 RPC、无头原生 CDP 轻量界面与属性探索、静默桌面实机验收，避免触发 `ci-route` 防递归守卫）→ 上传 14 天构建产物 `folders-windows`。
 
 推荐日常协作流程：
 
@@ -69,4 +72,4 @@ gh pr create --base main --head feat/your-feature
 
 <!-- edm-dep: package.json @ deef61296032 -->
 <!-- edm-dep: fw-app.json @ a56e931afa64 -->
-<!-- edm-dep: eucli-run.json @ 5b70a54888fb -->
+<!-- edm-dep: eucli-run.json @ 4e9be060b5a7 -->

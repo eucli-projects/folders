@@ -41,18 +41,19 @@ func Run(argv []string, stdin io.Reader, out, stderr io.Writer) int {
 		stream = stderr
 	}
 	if err := render(stream, reply, in.json, in.outputPath); err != nil {
-		fmt.Fprintln(stderr, err)
+		_, _ = fmt.Fprintln(stderr, err)
 		return environmentError
 	}
 	return code
 }
 
+func replyDone(reply control.Reply, data any) (control.Reply, int, error) {
+	reply.OK = true
+	reply.Data = data
+	return reply, success, nil
+}
+
 func execute(in invocation, reply control.Reply) (control.Reply, int, error) {
-	done := func(data any) (control.Reply, int, error) {
-		reply.OK = true
-		reply.Data = data
-		return reply, success, nil
-	}
 	path := reply.Operation
 	if len(in.words) > 2 {
 		return reply, usageError, errors.New("参数过多，请查看 --help")
@@ -63,7 +64,7 @@ func execute(in invocation, reply control.Reply) (control.Reply, int, error) {
 			return reply, usageError, err
 		}
 		reply.Operation = "help"
-		return done(text)
+		return replyDone(reply, text)
 	}
 	if in.hasFile {
 		if err := applyFileAlias(&in, path); err != nil {
@@ -74,21 +75,7 @@ func execute(in invocation, reply control.Reply) (control.Reply, int, error) {
 		return reply, usageError, errors.New("--output (-o) 仅支持 layout export")
 	}
 	if path == "version" || path == "guide" || strings.HasPrefix(path, "guide/") {
-		if len(in.args) > 0 {
-			return reply, usageError, errors.New("该命令不接受业务参数")
-		}
-		if path == "version" {
-			v, err := release.Version()
-			if err != nil {
-				return reply, environmentError, err
-			}
-			return done("folders-cli " + v)
-		}
-		text, ok := guides[path]
-		if !ok {
-			return reply, usageError, errors.New("未知主题，运行 folders-cli guide 查看目录")
-		}
-		return done(text)
+		return executeMetaCommand(in, reply, path)
 	}
 	op, known := control.Lookup(path)
 	if !known && !strings.HasPrefix(path, "config/") {
@@ -99,38 +86,64 @@ func execute(in invocation, reply control.Reply) (control.Reply, int, error) {
 		return reply, environmentError, err
 	}
 	if path == "config/path" && len(in.args) == 0 {
-		return done(file)
+		return replyDone(reply, file)
 	}
 	cfg, err := config.Load(file)
 	if err != nil {
 		return reply, environmentError, err
 	}
 	if !known {
-		if path == "config/set" {
-			if len(in.args) == 0 {
-				return reply, usageError, errors.New("需要 --port 或 --key")
-			}
-			if err := cfg.Apply(in.args); err != nil {
-				return reply, usageError, err
-			}
-		}
-		if len(in.args) != 0 {
-			return reply, usageError, errors.New("不支持的配置参数")
-		}
-		switch path {
-		case "config/show":
-			return done(cfg.Display(file))
-		case "config/clear":
-			cfg = config.Connection{Port: control.DefaultPort}
-		case "config/set":
-		default:
-			return reply, usageError, errors.New("未知配置操作，参见 config --help")
-		}
-		if err := cfg.Save(file); err != nil {
+		return executeConfigCommand(in, reply, path, file, cfg)
+	}
+	return executeRemoteOperation(in, reply, op, cfg)
+}
+
+func executeMetaCommand(in invocation, reply control.Reply, path string) (control.Reply, int, error) {
+	if len(in.args) > 0 {
+		return reply, usageError, errors.New("该命令不接受业务参数")
+	}
+	if path == "version" {
+		v, err := release.Version()
+		if err != nil {
 			return reply, environmentError, err
 		}
-		return done(cfg.Display(file))
+		return replyDone(reply, "folders-cli "+v)
 	}
+	text, ok := guides[path]
+	if !ok {
+		return reply, usageError, errors.New("未知主题，运行 folders-cli guide 查看目录")
+	}
+	return replyDone(reply, text)
+}
+
+func executeConfigCommand(in invocation, reply control.Reply, path, file string, cfg config.Connection) (control.Reply, int, error) {
+	if path == "config/set" {
+		if len(in.args) == 0 {
+			return reply, usageError, errors.New("需要 --port 或 --key")
+		}
+		if err := cfg.Apply(in.args); err != nil {
+			return reply, usageError, err
+		}
+	}
+	if len(in.args) != 0 {
+		return reply, usageError, errors.New("不支持的配置参数")
+	}
+	switch path {
+	case "config/show":
+		return replyDone(reply, cfg.Display(file))
+	case "config/clear":
+		cfg = config.Connection{Port: control.DefaultPort}
+	case "config/set":
+	default:
+		return reply, usageError, errors.New("未知配置操作，参见 config --help")
+	}
+	if err := cfg.Save(file); err != nil {
+		return reply, environmentError, err
+	}
+	return replyDone(reply, cfg.Display(file))
+}
+
+func executeRemoteOperation(in invocation, reply control.Reply, op control.Operation, cfg config.Connection) (control.Reply, int, error) {
 	if err := cfg.ApplyEnv(os.LookupEnv); err != nil {
 		return reply, environmentError, err
 	}

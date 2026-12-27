@@ -26,7 +26,7 @@ import {
   setViewport,
   waitForCondition,
   waitForPageTarget,
-} from '../../common/localinst/index.mjs'
+} from '../../common/node-cdp/index.mjs'
 import { createCdpPage } from './cdp-page.mjs'
 import { verifyCategoryMemoryAndAllEdit } from './category-memory-and-all-edit.mjs'
 import { verifyExternalGroups } from './external-groups.mjs'
@@ -48,6 +48,8 @@ const REPORT_FILE = 'verify-ui-light.report.json'
 const SCREENSHOT_FILE = 'ui-light-verified.png'
 const GROUP_NAME = '烟测分组-01'
 const VIEWPORT = { width: 1280, height: 800 }
+const DEV_ENDPOINT_REQUEST_TIMEOUT_MS = 5_000
+const WEBSITE_PROBE_TIMEOUT_MS = 3_000
 
 const HELP_TEXT = `轻量快检档界面自动化验收（verify-ui-light）
 
@@ -140,7 +142,7 @@ async function waitForDevEndpoint(webPort, dataDir, harness) {
       }
       let response
       try {
-        response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(5_000) })
+        response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(DEV_ENDPOINT_REQUEST_TIMEOUT_MS) })
       } catch {
         return null
       }
@@ -178,7 +180,7 @@ async function waitForWebsiteReady(websitePort, proc) {
         throw new Error(`测试站点提前退出：\n${proc.stderr() || proc.stdout()}`)
       }
       try {
-        const res = await fetch(readyUrl, { cache: 'no-store', signal: AbortSignal.timeout(3_000) })
+        const res = await fetch(readyUrl, { cache: 'no-store', signal: AbortSignal.timeout(WEBSITE_PROBE_TIMEOUT_MS) })
         return res.ok ? true : null
       } catch {
         return null

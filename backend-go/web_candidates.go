@@ -21,7 +21,11 @@ const (
 	priorityAvatar
 )
 
-const webIconFetchWorkers = 4
+const (
+	webIconFetchWorkers       = 4
+	webManifestAcquireTimeout = 3 * time.Second
+	webIconCandidateTimeout   = 3 * time.Second
+)
 
 type webIconFetchOutcome struct {
 	ref       webIconRef
@@ -59,7 +63,7 @@ func (page webPage) icons(ctx context.Context, client *http.Client, auto bool, o
 	}
 	rest := sorted[split:]
 	if page.manifest != "" {
-		nested, cancel := context.WithTimeout(ctx, 3*time.Second)
+		nested, cancel := context.WithTimeout(ctx, webManifestAcquireTimeout)
 		manifest, warnings := discoverWebManifestIconRefs(nested, client, page.manifest, len(refs))
 		cancel()
 		result.Warnings = append(result.Warnings, warnings...)
@@ -87,7 +91,7 @@ func filterPendingWebIconRefs(refs []webIconRef, seen map[string]bool, auto bool
 }
 
 func fetchWebIconWithTimeout(ctx context.Context, client *http.Client, ref webIconRef) webIconFetchOutcome {
-	sub, cancel := context.WithTimeout(ctx, 3*time.Second)
+	sub, cancel := context.WithTimeout(ctx, webIconCandidateTimeout)
 	candidate, hash, err := fetchWebIconCandidate(sub, client, ref)
 	cancel()
 	return webIconFetchOutcome{ref: ref, candidate: candidate, hash: hash, err: err}

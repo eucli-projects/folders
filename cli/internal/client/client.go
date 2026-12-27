@@ -14,6 +14,8 @@ import (
 	control "fast-window-folders-control"
 )
 
+const defaultControlRequestTimeout = 15 * time.Second
+
 func Call(cfg config.Connection, op control.Operation, args control.Args) (control.Reply, error) {
 	result := control.Reply{Operation: op.Path, Category: args["category"], ID: args["id"]}
 	if cfg.Key == "" {
@@ -42,12 +44,12 @@ func Call(cfg config.Connection, op control.Operation, args control.Args) (contr
 	}
 	req.Header.Set("Authorization", "Bearer "+cfg.Key)
 	req.Header.Set("Content-Type", "application/json")
-	httpClient := http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	httpClient := http.Client{Timeout: defaultControlRequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return result, fmt.Errorf("Folders 服务不可用（127.0.0.1:%d），请启动 Folders 并检查设置中的外部控制与端口：%w", cfg.Port, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return result, fmt.Errorf("服务响应无效 HTTP %d：%w", resp.StatusCode, err)
 	}

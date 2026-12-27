@@ -1,8 +1,8 @@
-> 归属：[长期验证原子](../README.md)
+> 归属：[应用验证插件](../README.md)
 
 # verify-ui-light：轻量快检档界面自动化验收
 
-在仓内自隔离会话（`.dev-tools/common/localinst/`）中编译并拉起真实 Go 侧车、Vite 开发服务器（`scripts/dev-web-harness.mjs`）与本机确定性测试站点（`website.mjs`），用零外部依赖原生 CDP 驱动无头 Chromium/Edge 完成完整前端交互、真实 CLI 联调与持久化验收。
+在仓内自隔离会话（`.dev-tools/common/node-cdp/`）中编译并拉起真实 Go 侧车、Vite 开发服务器（`scripts/dev-web-harness.mjs`）与本机确定性测试站点（`website.mjs`），用零外部依赖原生 CDP 驱动无头 Chromium/Edge 完成完整前端交互、真实 CLI 联调与持久化验收。
 
 ## 验收项
 
@@ -24,4 +24,4 @@ node .dev-tools/general-verification-tools/verify-ui-light/run.mjs
 node .dev-tools/general-verification-tools/verify-ui-light/run.mjs --backend-exe path\to\folders-backend.exe
 ```
 
-`eucli-run.json` 入口：`atom-ui-light`（归属于 `verify-ui-fast`、`verify-fast` 与 `verify-instances`）。
+`eucli-run.json` 入口：`atom-ui-light`（归属于 `verify-ui-fast` 与 `verify-instances-local`）。

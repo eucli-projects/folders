@@ -1,8 +1,8 @@
-> 归属：[长期验证原子](../README.md)
+> 归属：[应用验证插件](../README.md)
 
 # verify-desktop-silent：完整静默实机档桌面验收
 
-把真实应用包复制到仓内自隔离会话（`.dev-tools/common/localinst/`）的临时目录，通过 CLI 参数（`--instance`、`--data-dir`、`--cdp-port`、`--fw-launched --fw-action hide`）静默启动真实 Tauri 客户端，并用零外部依赖原生 CDP 与 Win32 进程/窗口探针完成真机运行时硬验收。
+把真实应用包复制到仓内自隔离会话（`.dev-tools/common/node-cdp/`）的临时目录，通过 CLI 参数（`--instance`、`--data-dir`、`--cdp-port`、`--fw-launched --fw-action hide`）静默启动真实 Tauri 客户端，并用零外部依赖原生 CDP 与 Win32 进程/窗口探针完成真机运行时硬验收。
 
 ## 验收项
 
@@ -21,4 +21,4 @@ node .dev-tools/general-verification-tools/verify-desktop-silent/run.mjs --build
 node .dev-tools/general-verification-tools/verify-desktop-silent/run.mjs --app-dir dist-app/v5-windows/package
 ```
 
-`eucli-run.json` 入口：`atom-desktop-silent`（归属于 `verify-instances`）。
+`eucli-run.json` 入口：`atom-desktop-silent`（归属于 `verify-instances-local`）。

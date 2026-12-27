@@ -22,6 +22,7 @@ import (
 
 const externalHost = "127.0.0.1"
 const externalSettingsFile = "external-api.json"
+const externalShutdownTimeout = 5 * time.Second
 
 type externalSettings struct {
 	Enabled bool   `json:"enabled"`
@@ -174,7 +175,7 @@ func drainExternal(server *http.Server) {
 	if server == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), externalShutdownTimeout)
 	defer cancel()
 	if err := server.Shutdown(ctx); err != nil {
 		log.Printf("folders external shutdown: %v", err)

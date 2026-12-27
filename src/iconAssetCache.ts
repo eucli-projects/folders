@@ -121,7 +121,10 @@ function defaultCreateObjectUrl(bytes: Uint8Array, mime: string): string {
 function defaultRevokeObjectUrl(url: string): void {
   try {
     URL.revokeObjectURL(url)
-  } catch {}
+  } catch {
+    // 浏览器已回收或测试桩不支持 revokeObjectURL 时安全忽略。
+    return
+  }
 }
 
 async function defaultDecodeImage(url: string): Promise<HTMLImageElement | null> {
@@ -131,7 +134,10 @@ async function defaultDecodeImage(url: string): Promise<HTMLImageElement | null>
   image.src = url
   try {
     await image.decode()
-  } catch {}
+  } catch {
+    // 解码失败时仍返回 Image 实例，交由浏览器默认渲染流程继续处理或降级。
+    return image
+  }
   return image
 }
 

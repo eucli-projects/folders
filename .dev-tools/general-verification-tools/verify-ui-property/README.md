@@ -1,8 +1,8 @@
-> 归属：[长期验证原子](../README.md)
+> 归属：[应用验证插件](../README.md)
 
 # verify-ui-property：界面级随机属性探索
 
-在仓内自隔离会话（`.dev-tools/common/localinst/`）中拉起真实 Go 侧车与 Vite 开发服务器（`scripts/dev-web-harness.mjs`），用零外部依赖原生 CDP 驱动无头 Chromium/Edge，按确定性 Mulberry32 伪随机序列连续执行加权交互动作，逐步校验硬不变量。失败时留存最小复现种子、完整动作轨迹与故障截图；全部通过时核验终态截图、端口关闭、哨兵主目录全空与源码工作区零污染。
+在仓内自隔离会话（`.dev-tools/common/node-cdp/`）中拉起真实 Go 侧车与 Vite 开发服务器（`scripts/dev-web-harness.mjs`），用零外部依赖原生 CDP 驱动无头 Chromium/Edge，按确定性 Mulberry32 伪随机序列连续执行加权交互动作，逐步校验硬不变量。失败时留存最小复现种子、完整动作轨迹与故障截图；全部通过时核验终态截图、端口关闭、哨兵主目录全空与源码工作区零污染。
 
 ## 验收项
 
@@ -18,4 +18,4 @@ node .dev-tools/general-verification-tools/verify-ui-property/run.mjs --seed 202
 node .dev-tools/general-verification-tools/verify-ui-property/run.mjs --backend-exe path\to\folders-backend.exe
 ```
 
-`eucli-run.json` 入口：`atom-ui-property`（归属于 `verify-ui-fast` 与 `verify-instances`）。
+`eucli-run.json` 入口：`atom-ui-property`（归属于 `verify-ui-fast` 与 `verify-instances-local`）。

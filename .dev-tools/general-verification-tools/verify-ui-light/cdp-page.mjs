@@ -7,7 +7,7 @@ import {
   KEY_MAP,
   pressKey as cdpPressKey,
   sleep,
-} from '../../common/localinst/index.mjs'
+} from '../../common/node-cdp/index.mjs'
 
 const DEFAULT_TIMEOUT_MS = 15_000
 const POLL_INTERVAL_MS = 100
@@ -649,7 +649,7 @@ export function createCdpPage(connection, { evidenceDir, defaultTimeoutMs = DEFA
     },
     request: {
       async get(url) {
-        const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(10_000) })
+        const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(timeoutBudgetMs) })
         return {
           ok: () => res.ok,
           status: () => res.status,

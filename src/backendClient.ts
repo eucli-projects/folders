@@ -172,7 +172,12 @@ class FoldersDirectClient implements DirectClient {
       resetTimer()
       const cancelBackend = () => {
         if (active.readyState === WebSocket.OPEN) {
-          try { active.send(JSON.stringify({ id, type: 'cancel' })) } catch {}
+          try {
+            active.send(JSON.stringify({ id, type: 'cancel' }))
+          } catch {
+            // 连接在发送取消帧瞬间关闭时无需重试。
+            return
+          }
         }
       }
       const rejectAbort = () => {

@@ -135,28 +135,29 @@ func validateItemTargetArgs(op Operation, category string, a Args) error {
 	if itemType != "" && !isValidTargetType(itemType) {
 		return fmt.Errorf("--type 只接受 folder、url 或 file")
 	}
-	if category != "all" {
-		if itemType != "" && itemType != category {
-			return fmt.Errorf("分类 %s 不支持 --type %s", category, itemType)
-		}
-		target, other := "path", "url"
-		if category == "url" {
-			target, other = other, target
-		}
-		if a[other] != "" {
-			return fmt.Errorf("分类 %s 不支持 --%s", category, other)
-		}
-		if a[target] == "" {
-			if op.Mode == Create {
-				return fmt.Errorf("请指定 --%s", target)
-			}
-			if a["name"] == "" {
-				return fmt.Errorf("请指定 --%s 或 --name", target)
-			}
-		}
+	if category == "all" {
+		return validateMixedCategoryItemArgs(op, itemType, a)
+	}
+	if itemType != "" && itemType != category {
+		return fmt.Errorf("分类 %s 不支持 --type %s", category, itemType)
+	}
+	target, other := "path", "url"
+	if category == "url" {
+		target, other = other, target
+	}
+	if a[other] != "" {
+		return fmt.Errorf("分类 %s 不支持 --%s", category, other)
+	}
+	if a[target] != "" {
 		return nil
 	}
-	return validateMixedCategoryItemArgs(op, itemType, a)
+	if op.Mode == Create {
+		return fmt.Errorf("请指定 --%s", target)
+	}
+	if a["name"] == "" {
+		return fmt.Errorf("请指定 --%s 或 --name", target)
+	}
+	return nil
 }
 
 func validateMixedCategoryItemArgs(op Operation, itemType string, a Args) error {

@@ -205,7 +205,7 @@ func writeContainerDetail(b *strings.Builder, container map[string]any, rawItems
 	items, _ := rawItems.([]any)
 	b.WriteByte('\n')
 	b.WriteString("收纳夹：")
-	b.WriteString(fmt.Sprint(container["name"]))
+	fmt.Fprint(b, container["name"])
 	fmt.Fprintf(b, " (%v)", container["id"])
 	if cat := textField(container, "categoryId"); cat != "" {
 		fmt.Fprintf(b, "  分类:%s", cat)

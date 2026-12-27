@@ -261,7 +261,7 @@ func readText(path string, stdin io.Reader) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		defer file.Close()
+		defer func() { _ = file.Close() }()
 		input = file
 	}
 	const limit = 1 << 20

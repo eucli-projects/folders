@@ -14,7 +14,7 @@ node .dev-tools/dev-preview/run.mjs
 node .dev-tools/dev-preview/run.mjs --no-build --preset fresh-empty --headless
 
 # 或通过仓根动作清单直接触发
-node scripts/run-eucli-actions.mjs dev-preview
+go -C .dev-tools run ./cmd/run-actions --root .. dev-preview
 ```
 
 ## 常用参数
@@ -36,7 +36,8 @@ node scripts/run-eucli-actions.mjs dev-preview
 ## 离线自测
 
 ```powershell
-node scripts/run-eucli-actions.mjs atom-test-dev-preview
+node --test ".dev-tools/dev-preview/tests/**/*.test.mjs"
+go -C .dev-tools run ./cmd/run-actions --root .. atom-test-app-plugins
 ```
 
 <!-- edm-dep: .dev-tools/dev-preview/args.mjs @ 4e9be060b5a7 -->

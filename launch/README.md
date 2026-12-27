@@ -35,10 +35,10 @@
 
 ## 仓内自隔离与实机验收
 
-所有本地与云端实机验收统一由仓内零依赖公共层 `.dev-tools/common/localinst/` 驱动（不依赖外部进程托管服务）：
+所有本地与云端实机验收统一由仓内零依赖公共层 `.dev-tools/common/node-cdp/` 驱动（不依赖外部进程托管服务）：
 
-- [完整隔离自检（verify-isolation）](../.dev-tools/general-verification-tools/verify-isolation/README.md)
-- [测试数据端到端验收（verify-testdata）](../.dev-tools/general-verification-tools/verify-testdata/README.md)
+- [真实侧车与桌面隔离自检（verify-app-isolation）](../.dev-tools/general-verification-tools/verify-app-isolation/README.md)
+- [业务造数真机端到端验收（verify-app-testdata）](../.dev-tools/general-verification-tools/verify-app-testdata/README.md)
 - [轻量快检档验收（verify-ui-light）](../.dev-tools/general-verification-tools/verify-ui-light/README.md)
 - [界面级随机属性探索（verify-ui-property）](../.dev-tools/general-verification-tools/verify-ui-property/README.md)
 - [完整静默实机档验收（verify-desktop-silent）](../.dev-tools/general-verification-tools/verify-desktop-silent/README.md)

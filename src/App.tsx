@@ -1,164 +1,71 @@
-import { AppFeedback } from './feedback/ConnectionToast'
-import { useToast } from './feedback/Toast'
-import { MetadataPanel } from './web-metadata/MetadataPanel'
-import type { MetadataIntent } from './web-metadata/model'
-import { ExternalAccessSettings } from './ExternalAccessSettings'
-import { useCollectionChanges } from './useCollectionChanges'
 import * as React from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import AddRoundedIcon from '@mui/icons-material/AddRounded'
-import AppsRoundedIcon from '@mui/icons-material/AppsRounded'
-import CloseRoundedIcon from '@mui/icons-material/CloseRounded'
-import CreateNewFolderRoundedIcon from '@mui/icons-material/CreateNewFolderRounded'
-import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded'
-import EditRoundedIcon from '@mui/icons-material/EditRounded'
-import HorizontalRuleRoundedIcon from '@mui/icons-material/HorizontalRuleRounded'
-import Inventory2RoundedIcon from '@mui/icons-material/Inventory2Rounded'
-import RestartAltRoundedIcon from '@mui/icons-material/RestartAltRounded'
-import SearchRoundedIcon from '@mui/icons-material/SearchRounded'
-import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded'
-import SplitscreenRoundedIcon from '@mui/icons-material/SplitscreenRounded'
-import WindowRoundedIcon from '@mui/icons-material/WindowRounded'
-import {
-  Box,
-  Button,
-  ButtonBase,
-  Chip,
-  Dialog,
-  DialogContent,
-  FormControl,
-  IconButton,
-  InputAdornment,
-  InputLabel,
-  MenuItem,
-  Paper,
-  Select,
-  Slider,
-  Stack,
-  TextField,
-  Tooltip,
-  ToggleButton,
-  ToggleButtonGroup,
-  Typography,
-  alpha,
-} from '@mui/material'
-import type { SelectChangeEvent } from '@mui/material/Select'
-import { createDirectClient, getTauriWindowSafe, isTauriRuntime } from './backendClient'
-import { categoryAllowsTargetKind, categoryDefinition, itemTargetValue, orderedViewCategoryDefinitions, targetKindDefinition, type CategoryDefinition } from './categoryRegistry'
-import { parseClipboardTextTarget, resolvedClipboardTargetFromPathInspection, type ClipboardPathInspection, type ResolvedClipboardTextTarget } from './clipboardTextTarget'
-import { clipboardImageDataUrlFromClipboard, clipboardImageDataUrlFromPasteEvent } from './clipboardImage'
-import { ContainerOverlay } from './ContainerOverlay'
-import type { ContainerItemDragEvent } from './ContainerOverlay'
-import { ContainerDialog } from './DesktopDialogs'
+import { Box } from '@mui/material'
+import { ConfirmDialog, GroupDialog, SettingsDialog } from './AppDialogs'
+import { TopBar } from './AppTopBar'
 import { CollectionContextMenu } from './CollectionContextMenu'
+import { ContainerOverlay } from './ContainerOverlay'
+import { ContainerDialog } from './DesktopDialogs'
 import { DesktopDragHint } from './DesktopDragHint'
 import { DesktopWallpaper } from './DesktopWallpaper'
-import { DesktopWallpaperSettings } from './DesktopWallpaperSettings'
-import { ImportItemsDialog, importSelectionKey, importTargetSignature, type ImportSelectionState } from './ImportItemsDialog'
+import { ImportItemsDialog, importTargetSignature } from './ImportItemsDialog'
 import { ItemDialog } from './ItemDialog'
-import { sameDesktopIcon, iconAppearanceCandidateFromWebIcon, importedIconCandidateId, systemIconCandidateIdForTarget, upsertIconCandidate, upsertIconCandidates } from './iconAppearanceModel'
-import { collectWorkspaceIconAssetIds } from './iconAssetCache'
-import { ScrollArea } from './shared/scroll-area'
-import { SortHandleButton, SortModeButton } from './sortable/SortControls'
-import { SortableItem, SortableRoot, SortableSection, moveSortableId } from './sortable/SortableDnd'
-import { resolveContainerDropSurface } from './containerDropResolution'
-import type { ContainerExtractDragState } from './containerExtractDragState'
-import { applyContainerItemDesktopExtractionView, extractedItemIdForContainerView, isContainerSoftClosedForExtractDrag, resolveContainerExtractNextDragMode } from './containerExtractDragState'
-import type { DesktopDragState } from './desktopDragState'
+import { createDirectClient, getTauriWindowSafe, isTauriRuntime } from './backendClient'
+import { categoryDefinition, itemTargetValue, orderedViewCategoryDefinitions } from './categoryRegistry'
+import { clipboardImageDataUrlFromPasteEvent } from './clipboardImage'
+import type { ClipboardPathInspection } from './clipboardTextTarget'
+import { extractedItemIdForContainerView, isContainerSoftClosedForExtractDrag } from './containerExtractDragState'
+import { isContainerDropTargetActive } from './desktopDragState'
 import { wallpaperDeckFromWorkspace, wallpaperDeckWithWorkspace } from './desktopWallpaperDeck'
-import { createDesktopWallpaperPreset, upsertDesktopWallpaperPresetView } from './desktopWallpaperPresets'
-import { isContainerDropTargetActive, resolveDesktopDragMode, resolveDesktopDropIntent } from './desktopDragState'
-import type { ContainerGridApi, ContainerGridPlacement } from './folder-grid/ContainerGridCanvas'
+import { AppFeedback } from './feedback/ConnectionToast'
+import { useToast } from './feedback/Toast'
+import { FolderGridCanvas } from './folder-grid/FolderGridCanvas'
 import { buildDesktopGridEntries, desktopEntryKey, filterDesktopGridEntries } from './folder-grid/desktopEntries'
-import { DEFAULT_KEYBOARD_NAV_ORIGIN, KEYBOARD_NAV_ORIGIN_OPTIONS, normalizeKeyboardNavOrigin } from './folder-grid/keyboardNavigation'
-import { groupContainerCount, groupIdForPage, groupItemCount } from './groupMembership'
+import { normalizeDesktopIconLayout } from './folder-grid/iconLayout'
+import { DEFAULT_KEYBOARD_NAV_ORIGIN, normalizeKeyboardNavOrigin } from './folder-grid/keyboardNavigation'
 import { resolveGroupSelection } from './groupSelection'
-import { assertItemCreationTarget, containerItemCreationTarget, desktopItemCreationTarget, type ItemCreationTarget } from './itemCreationTarget'
-import { useCollectionShortcutNavigation } from './useCollectionShortcutNavigation'
-import { isAutoDiscoverableWebUrl, shouldTriggerImmediateAutoDiscovery, stripWebIconCandidates } from './webIconAutoDiscovery'
-import { useWebIconDiscoverySession } from './webIconDiscoverySession'
+import { collectWorkspaceIconAssetIds } from './iconAssetCache'
 import type {
-  ConfirmState,
-  ContainerFormState,
-  ContextMenuState,
-  DataDirStatus,
-  CollectionCategoryId,
-  DesktopAsset,
+  BlankContextMenuState,
   CategoryWorkspace,
   CategoryWorkspaceView,
+  CollectionCategoryId,
   CollectionContainer,
-  DesktopGridEntry,
-  DesktopIcon,
-  DesktopIconLayout,
-  DesktopWallpaper as DesktopWallpaperState,
-  DesktopWallpaperDeck,
-  DesktopWallpaperView,
-  DirectClient,
-  CollectionItemFormState,
-  CollectionGroup,
-  CollectionsHealth,
   CollectionItem,
-  ImportItemCandidate,
-  BlankContextMenuState,
-  IconAppearanceCandidate,
-  FwLaunchInfo,
+  CollectionsHealth,
+  ContextMenuState,
+  DataDirStatus,
+  DesktopGridEntry,
+  DesktopWallpaperDeck,
+  DirectClient,
   FoldersUiState,
-  GroupFormState,
+  FwLaunchInfo,
   KeyboardNavOrigin,
   Phase,
-  WebIconDiscoveryResult,
 } from './types'
-
-type CollectionItemFormPayload = Omit<CollectionItem, 'name' | 'icon'> & { name?: string; icon?: DesktopIcon | null }
-type CategoryWallpaperEntry = DesktopWallpaperDeck['categories'][number]
-type KeyboardGridSelection = { scopeKey: string; entryKey: string } | null
-type UIStatePatch = {
-  activeCategoryId?: CollectionCategoryId
-  groupSelections?: Partial<Record<CollectionCategoryId, string>>
-  keyboardNavOrigin?: KeyboardNavOrigin
-}
-import { FolderGridCanvas, type DesktopGridApi, type DesktopGridDragEvent, type DesktopGridExternalItemDrag, type DesktopGridLayoutPatch } from './folder-grid/FolderGridCanvas'
+import { useCollectionChanges } from './useCollectionChanges'
+import { useCollectionShortcutNavigation } from './useCollectionShortcutNavigation'
+import { useDesktopDragController } from './useDesktopDragController'
+import { useItemEditor } from './useItemEditor'
+import { useWorkspaceMutations, type UIStatePatch } from './useWorkspaceMutations'
 import {
-  DESKTOP_ICON_GAP_MAX,
-  DESKTOP_ICON_GAP_MIN,
-  DESKTOP_ICON_GAP_STEP,
-  DESKTOP_ICON_SCALE_MAX,
-  DESKTOP_ICON_SCALE_MIN,
-  DESKTOP_ICON_SCALE_STEP,
-  DEFAULT_DESKTOP_ICON_LAYOUT,
-  normalizeDesktopIconLayout,
-} from './folder-grid/iconLayout'
-import {
-  DEFAULT_VIEW_CATEGORY_ID,
   DEFAULT_GROUP_ID,
-  DEFAULT_UI_STATE,
-  DEFAULT_WORKSPACE_VIEW,
-  EMPTY_ITEM_FORM,
   DEFAULT_LAUNCH_INFO,
-  EMPTY_CONTAINER_FORM,
+  DEFAULT_UI_STATE,
+  DEFAULT_VIEW_CATEGORY_ID,
+  DEFAULT_WORKSPACE_VIEW,
   EMPTY_GROUP_FORM,
-  createEmptyItemForm,
-  createGroupID,
-  createID,
-  deriveNameFromTarget,
   errorMessage,
-  itemFormFromItem,
-  itemTemplate,
   isInteractiveTarget,
 } from './utils'
+import { MetadataPanel } from './web-metadata/MetadataPanel'
+import type { MetadataIntent } from './web-metadata/model'
+
+type KeyboardGridSelection = { scopeKey: string; entryKey: string } | null
 
 const appWindow = getTauriWindowSafe()
 const CONTAINER_HOVER_OPEN_MS = 520
-
-function reorderWallpaperDeckCategories(categories: CategoryWallpaperEntry[], categoryOrder: CollectionCategoryId[]): CategoryWallpaperEntry[] {
-  const byId = new Map(categories.map(category => [category.categoryId, category]))
-  return categoryOrder.map(categoryId => {
-    const category = byId.get(categoryId)
-    if (!category) throw new Error(`wallpaper category missing: ${categoryId}`)
-    return category
-  })
-}
 
 function warmWorkspaceIcons(targetClient: DirectClient | null, workspace: CategoryWorkspace, activeGroupId: string): void {
   if (!targetClient) return
@@ -184,11 +91,6 @@ async function readLaunchContext(): Promise<[FwLaunchInfo, string | null]> {
   ])
 }
 
-type ContainerDropResolution =
-  | { kind: 'icon' }
-  | { kind: 'grid'; placements: ContainerGridPlacement[] }
-  | { kind: 'invalid' }
-
 export function App() {
   const [launchInfo, setLaunchInfo] = React.useState<FwLaunchInfo>(DEFAULT_LAUNCH_INFO)
   const [status, setStatus] = React.useState<DataDirStatus | null>(null)
@@ -198,15 +100,6 @@ export function App() {
   const [activeCategoryId, setActiveCategoryId] = React.useState<CollectionCategoryId>(DEFAULT_VIEW_CATEGORY_ID)
   const [phase, setPhase] = React.useState<Phase>('starting')
   const [lifecycleBusy, setLifecycleBusy] = React.useState(false)
-  const [itemSaving, setItemSaving] = React.useState(false)
-  const [itemIconLoading, setItemIconLoading] = React.useState(false)
-  const [groupSaving, setGroupSaving] = React.useState(false)
-  const [containerSaving, setContainerSaving] = React.useState(false)
-  const [importLoading, setImportLoading] = React.useState(false)
-  const [importSubmitting, setImportSubmitting] = React.useState(false)
-  const [confirmSubmitting, setConfirmSubmitting] = React.useState(false)
-  const [wallpaperBusy, setWallpaperBusy] = React.useState(false)
-  const [categoryOrderSaving, setCategoryOrderSaving] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const toast = useToast()
   const showToast = toast.show
@@ -214,6 +107,12 @@ export function App() {
   const [groupId, setGroupId] = React.useState(resolveGroupSelection(DEFAULT_WORKSPACE_VIEW, DEFAULT_GROUP_ID))
   const [keyboardNavOrigin, setKeyboardNavOrigin] = React.useState<KeyboardNavOrigin>(DEFAULT_KEYBOARD_NAV_ORIGIN)
   const [keyboardSelection, setKeyboardSelection] = React.useState<KeyboardGridSelection>(null)
+  const [settingsOpen, setSettingsOpen] = React.useState(false)
+  const [metadataIntent, setMetadataIntent] = React.useState<MetadataIntent>(null)
+  const [containerView, setContainerView] = React.useState<CollectionContainer | null>(null)
+  const [containerDropView, setContainerDropView] = React.useState<CollectionContainer | null>(null)
+  const [contextMenu, setContextMenu] = React.useState<ContextMenuState>(null)
+
   const clientRef = React.useRef<DirectClient | null>(null)
   const activeCategoryIdRef = React.useRef<CollectionCategoryId>(DEFAULT_VIEW_CATEGORY_ID)
   const docRef = React.useRef<CategoryWorkspaceView>(DEFAULT_WORKSPACE_VIEW)
@@ -223,40 +122,12 @@ export function App() {
   const uiStatePendingSavesRef = React.useRef(0)
   const uiStateSaveQueueRef = React.useRef<Promise<void>>(Promise.resolve())
   const categorySwitchSeqRef = React.useRef(0)
-  const itemDialogSessionSeqRef = React.useRef(0)
-  const lastWebIconUrlRef = React.useRef('')
-  const iconLayoutSaveSeqRef = React.useRef(0)
-  const importLoadSeqRef = React.useRef(0)
-  const [editing, setEditing] = React.useState<CollectionItem | null>(null)
-  const [form, setForm] = React.useState<CollectionItemFormState>(EMPTY_ITEM_FORM)
   const pasteQueue = React.useRef({ tail: Promise.resolve(), count: 0 })
-  const webIconDiscovery = useWebIconDiscoverySession()
-  const webIconAutoSelectRef = React.useRef(false)
-  const [settingsOpen, setSettingsOpen] = React.useState(false)
-  const [groupEditorOpen, setGroupEditorOpen] = React.useState(false)
-  const [groupForm, setGroupForm] = React.useState<GroupFormState>(EMPTY_GROUP_FORM)
-  const [containerEditorOpen, setContainerEditorOpen] = React.useState(false)
-  const [metadataIntent, setMetadataIntent] = React.useState<MetadataIntent>(null)
-  const [importDialogOpen, setImportDialogOpen] = React.useState(false)
-  const [importCandidates, setImportCandidates] = React.useState<ImportItemCandidate[]>([])
-  const [importSelection, setImportSelection] = React.useState<ImportSelectionState>({})
-  const [containerForm, setContainerForm] = React.useState<ContainerFormState>(EMPTY_CONTAINER_FORM)
-  const [editingContainer, setEditingContainer] = React.useState<CollectionContainer | null>(null)
-  const [containerView, setContainerView] = React.useState<CollectionContainer | null>(null)
-  const [containerDropView, setContainerDropView] = React.useState<CollectionContainer | null>(null)
-  const [iconLayoutDraft, setIconLayoutDraft] = React.useState<DesktopIconLayout | null>(null)
-  const [confirm, setConfirm] = React.useState<ConfirmState>(null)
-  const [contextMenu, setContextMenu] = React.useState<ContextMenuState>(null)
-  const [desktopDrag, setDesktopDrag] = React.useState<DesktopDragState>(null)
-  const [containerExtractDrag, setContainerExtractDrag] = React.useState<ContainerExtractDragState>(null)
-  const desktopDragRef = React.useRef<DesktopDragState>(null)
-  const containerGridApiByIdRef = React.useRef<Map<string, Map<string, ContainerGridApi>>>(new Map())
-  const desktopGridApiRef = React.useRef<DesktopGridApi | null>(null)
-  const containerExtractDragRef = React.useRef<ContainerExtractDragState>(null)
   const containerDropViewRef = React.useRef<CollectionContainer | null>(null)
   const hoverOpenTimerRef = React.useRef<number | null>(null)
   const hoverOpenTargetIdRef = React.useRef<string | null>(null)
   const readyRef = React.useRef(false)
+
   const subscribeIconCache = React.useCallback(
     (listener: () => void) => (client ? client.onIconCacheChanged(listener) : () => {}),
     [client],
@@ -271,14 +142,32 @@ export function App() {
     [client, iconCacheVersion],
   )
   const activeCategory = categoryDefinition(activeCategoryId)
-  const editingTargetKind = targetKindDefinition(form.targetKind)
   const requestParams = React.useCallback((params?: Record<string, unknown>) => ({ categoryId: activeCategoryId, ...(params || {}) }), [activeCategoryId])
   const requestParamsForCategory = React.useCallback((categoryId: CollectionCategoryId, params?: Record<string, unknown>) => ({ categoryId, ...(params || {}) }), [])
-  const cancelWebIconDiscovery = React.useCallback(() => {
-    webIconAutoSelectRef.current = false
-    webIconDiscovery.cancel()
-    toast.clear('icon-discovery')
-  }, [toast, webIconDiscovery])
+
+  const closeContextMenu = React.useCallback(() => setContextMenu(null), [])
+  const setContainerDropViewState = React.useCallback((next: CollectionContainer | null) => {
+    containerDropViewRef.current = next
+    setContainerDropView(next)
+  }, [])
+
+  const clearHoverOpenTimer = React.useCallback(() => {
+    if (hoverOpenTimerRef.current == null) return
+    window.clearTimeout(hoverOpenTimerRef.current)
+    hoverOpenTimerRef.current = null
+    hoverOpenTargetIdRef.current = null
+  }, [])
+
+  const scheduleHoverOpen = React.useCallback((containerId: string, onOpen: () => void) => {
+    if (hoverOpenTargetIdRef.current === containerId) return
+    clearHoverOpenTimer()
+    hoverOpenTargetIdRef.current = containerId
+    hoverOpenTimerRef.current = window.setTimeout(() => {
+      hoverOpenTimerRef.current = null
+      hoverOpenTargetIdRef.current = null
+      onOpen()
+    }, CONTAINER_HOVER_OPEN_MS)
+  }, [clearHoverOpenTimer])
 
   const refreshWallpaperDeck = React.useCallback(async (nextClient = client) => {
     if (!nextClient) return
@@ -287,7 +176,7 @@ export function App() {
     } catch (e) {
       showToast(errorMessage(e, '加载壁纸预设失败'), 'error')
     }
-  }, [client])
+  }, [client, showToast])
 
   const updateWallpaperDeckCategory = React.useCallback((workspace: CategoryWorkspaceView) => {
     setWallpaperDeck(current => wallpaperDeckWithWorkspace(current, workspace))
@@ -364,7 +253,7 @@ export function App() {
         )
       }
     }
-  }, [persistUIState])
+  }, [persistUIState, setContainerDropViewState])
 
   const commitGroupSelection = React.useCallback((resolvedGroupId: string) => {
     setKeyboardSelection(null)
@@ -382,6 +271,28 @@ export function App() {
     if (docRef.current.id !== activeCategoryIdRef.current) return
     commitGroupSelection(resolveGroupSelection(docRef.current, nextGroupId))
   }, [commitGroupSelection])
+
+  const pickImagePath = React.useCallback(() => invoke<string | null>('pick_image_path'), [])
+  const readSystemIconDataUrl = React.useCallback((path: string) => invoke<string>('system_icon_data_url', { path }), [])
+  const inspectPathTarget = React.useCallback((path: string) => invoke<ClipboardPathInspection>('inspect_path_target', { path }), [])
+  const pickTargetPath = React.useCallback((command: string) => invoke<string | null>(command), [])
+
+  const itemEditor = useItemEditor({
+    client,
+    clientRef,
+    doc,
+    groupId,
+    activeCategory,
+    toast,
+    requestParams,
+    applyWorkspace,
+    commitGroupSelection,
+    closeContextMenu,
+    pickImagePath,
+    readSystemIconDataUrl,
+    pickTargetPath,
+  })
+  const { cancelWebIconDiscovery, setEditing } = itemEditor
 
   const selectCategory = React.useCallback((categoryId: CollectionCategoryId) => {
     const currentClient = clientRef.current
@@ -435,7 +346,7 @@ export function App() {
         }
       }
     })()
-  }, [cancelWebIconDiscovery, persistUIState, refreshWallpaperDeck, showToast, updateWallpaperDeckCategory])
+  }, [cancelWebIconDiscovery, persistUIState, refreshWallpaperDeck, setContainerDropViewState, setEditing, showToast, updateWallpaperDeckCategory])
 
   const saveKeyboardNavOrigin = React.useCallback(async (nextOrigin: KeyboardNavOrigin) => {
     const normalized = normalizeKeyboardNavOrigin(nextOrigin)
@@ -453,28 +364,62 @@ export function App() {
     }
   }, [persistUIState, showToast])
 
+  const mutations = useWorkspaceMutations({
+    client,
+    doc,
+    docRef,
+    groupId,
+    groupIdRef,
+    activeCategory,
+    activeCategoryIdRef,
+    uiStateRef,
+    categorySwitchSeqRef,
+    containerView,
+    setDoc,
+    setActiveCategoryId,
+    setGroupId,
+    setWallpaperDeck,
+    setSearch,
+    setEditing,
+    setContainerView,
+    setContainerDropViewState,
+    closeContextMenu,
+    showToast,
+    requestParams,
+    requestParamsForCategory,
+    applyWorkspace,
+    commitGroupSelection,
+    updateWallpaperDeckCategory,
+    persistUIState,
+    warmWorkspaceIcons,
+    cancelWebIconDiscovery,
+    inspectPathTarget,
+    readSystemIconDataUrl,
+    pickImagePath,
+  })
+
+  const drag = useDesktopDragController({
+    doc,
+    containerView,
+    setContainerView,
+    containerDropViewRef,
+    setContainerDropViewState,
+    showToast,
+    scheduleHoverOpen,
+    clearHoverOpenTimer,
+    saveItemContainer: mutations.saveItemContainer,
+    placeContainerItems: mutations.placeContainerItems,
+    createContainerFromItems: mutations.createContainerFromItems,
+    saveDesktopLayouts: mutations.saveDesktopLayouts,
+    extractContainerItemToDesktop: mutations.extractContainerItemToDesktop,
+  })
+
   const categorySynced = doc.id === activeCategoryId
   const refreshExternal = React.useCallback((next: CategoryWorkspaceView) => {
     applyWorkspace(next)
     setContextMenu(null)
   }, [applyWorkspace])
-  useCollectionChanges(client, activeCategoryId, phase !== 'ready' || !categorySynced || !!desktopDrag || !!containerExtractDrag, refreshExternal)
-
-  const handleContainerGridReady = React.useCallback((containerId: string, instanceId: string, api: ContainerGridApi | null) => {
-    const apis = containerGridApiByIdRef.current.get(containerId) || new Map<string, ContainerGridApi>()
-    if (api) {
-      apis.set(instanceId, api)
-      containerGridApiByIdRef.current.set(containerId, apis)
-      return
-    }
-    apis.delete(instanceId)
-    if (apis.size) containerGridApiByIdRef.current.set(containerId, apis)
-    else containerGridApiByIdRef.current.delete(containerId)
-  }, [])
-
-  const handleDesktopGridReady = React.useCallback((api: DesktopGridApi | null) => {
-    desktopGridApiRef.current = api
-  }, [])
+  useCollectionChanges(client, activeCategoryId, phase !== 'ready' || !categorySynced || !!drag.desktopDrag || !!drag.containerExtractDrag, refreshExternal)
 
   const refreshStatus = React.useCallback(async () => {
     if (!isTauriRuntime()) return null
@@ -526,6 +471,23 @@ export function App() {
     } finally { setLifecycleBusy(false) }
   }, [cancelWebIconDiscovery, refreshStatus, refreshWallpaperDeck, toast])
 
+  function closeSettings() {
+    setSettingsOpen(false)
+    mutations.setIconLayoutDraft(null)
+  }
+
+  function handleCommand(command: string) {
+    if (command === 'open-settings') setSettingsOpen(true)
+    if (command === 'add-folder') itemEditor.openAdd()
+    if (command === 'open-folders') {
+      itemEditor.closeItemDialog()
+      closeSettings()
+      mutations.setGroupEditorOpen(false)
+      setContainerView(null)
+      setContainerDropViewState(null)
+    }
+  }
+
   React.useEffect(() => {
     if (!readyRef.current) {
       readyRef.current = true
@@ -556,27 +518,29 @@ export function App() {
   }, [])
 
   React.useEffect(() => () => client?.close(), [client])
+
   React.useEffect(() => {
-    if (!editing || !client) return
+    if (!itemEditor.editing || !client) return
     const onPaste = (event: ClipboardEvent) => {
       void (async () => {
         const dataUrl = await clipboardImageDataUrlFromPasteEvent(event)
         if (!dataUrl) return
         event.preventDefault()
-        const sessionSeq = itemDialogSessionSeqRef.current
-        setItemIconLoading(true)
-        try { await importIconDataUrl(dataUrl, '剪贴板图片', sessionSeq) }
-        catch (e) { if (sessionSeq === itemDialogSessionSeqRef.current) showToast(errorMessage(e, '粘贴剪贴板图片失败'), 'error') }
-        finally { if (sessionSeq === itemDialogSessionSeqRef.current) setItemIconLoading(false) }
+        const sessionSeq = itemEditor.itemDialogSessionSeqRef.current
+        itemEditor.setItemIconLoading(true)
+        try { await itemEditor.importIconDataUrl(dataUrl, '剪贴板图片', sessionSeq) }
+        catch (e) { if (sessionSeq === itemEditor.itemDialogSessionSeqRef.current) showToast(errorMessage(e, '粘贴剪贴板图片失败'), 'error') }
+        finally { if (sessionSeq === itemEditor.itemDialogSessionSeqRef.current) itemEditor.setItemIconLoading(false) }
       })()
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [client, editing])
+  }, [client, itemEditor.editing])
+
   React.useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
       if (event.defaultPrevented || phase !== 'ready' || !categorySynced || !client) return
-      if (metadataIntent || editing || settingsOpen || groupEditorOpen || containerEditorOpen || importDialogOpen || confirm || containerView || containerDropView || desktopDrag || containerExtractDrag) return
+      if (metadataIntent || itemEditor.editing || settingsOpen || mutations.groupEditorOpen || mutations.containerEditorOpen || mutations.importDialogOpen || mutations.confirm || containerView || containerDropView || drag.desktopDrag || drag.containerExtractDrag) return
       if (isInteractiveTarget(event.target)) return
       const text = event.clipboardData?.getData('text/plain') || ''
       if (!text.trim()) return
@@ -584,396 +548,36 @@ export function App() {
       // Serialize local changes, not network requests. Rapid consecutive pastes must all land.
       const queue = pasteQueue.current
       queue.count++
-      queue.tail = queue.tail.then(() => createItemFromClipboardText(text)).finally(() => { queue.count-- })
+      queue.tail = queue.tail.then(() => mutations.createItemFromClipboardText(text)).finally(() => { queue.count-- })
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [metadataIntent, activeCategoryId, categorySynced, importDialogOpen, applyWorkspace, cancelWebIconDiscovery, client, confirm, containerDropView, containerEditorOpen, containerExtractDrag, containerView, desktopDrag, doc, editing, groupEditorOpen, groupId, persistUIState, phase, requestParamsForCategory, settingsOpen, showToast, updateWallpaperDeckCategory])
+  }, [metadataIntent, activeCategoryId, categorySynced, mutations.importDialogOpen, applyWorkspace, cancelWebIconDiscovery, client, mutations.confirm, containerDropView, mutations.containerEditorOpen, drag.containerExtractDrag, containerView, drag.desktopDrag, doc, itemEditor.editing, mutations.groupEditorOpen, groupId, persistUIState, phase, requestParamsForCategory, settingsOpen, showToast, updateWallpaperDeckCategory])
+
   React.useEffect(() => {
     const close = () => setContextMenu(null)
     window.addEventListener('resize', close)
     window.addEventListener('scroll', close, true)
     return () => { window.removeEventListener('resize', close); window.removeEventListener('scroll', close, true) }
   }, [])
-  React.useEffect(() => () => clearHoverOpenTimer(), [])
-  function closeSettings() {
-    setSettingsOpen(false)
-    setIconLayoutDraft(null)
-  }
 
-  function handleCommand(command: string) {
-    if (command === 'open-settings') setSettingsOpen(true)
-    if (command === 'add-folder') openAdd()
-    if (command === 'open-folders') { closeItemDialog(); closeSettings(); setGroupEditorOpen(false); setContainerView(null); setContainerDropViewState(null) }
-  }
+  React.useEffect(() => () => clearHoverOpenTimer(), [clearHoverOpenTimer])
 
-  function closeItemDialog() {
-    itemDialogSessionSeqRef.current += 1
-    lastWebIconUrlRef.current = ''
-    cancelWebIconDiscovery()
-    setItemIconLoading(false)
-    setEditing(null)
-  }
-
-  function updateItemForm(nextForm: CollectionItemFormState) {
-    const targetChanged = nextForm.target !== form.target
-    const kindChanged = nextForm.targetKind !== form.targetKind
-    if (!targetChanged && !kindChanged) {
-      setForm(nextForm)
-      return
-    }
-    if (nextForm.targetKind !== 'url') {
-      cancelWebIconDiscovery()
-      lastWebIconUrlRef.current = ''
-      setForm({ ...nextForm, icon: stripWebIconCandidates(nextForm.icon) })
-      return
-    }
-    const cleanedIcon = stripWebIconCandidates(nextForm.icon)
-    cancelWebIconDiscovery()
-    setForm({ ...nextForm, icon: cleanedIcon })
-    const trimmed = nextForm.target.trim()
-    if (isAutoDiscoverableWebUrl(trimmed)) {
-      const immediate = kindChanged || shouldTriggerImmediateAutoDiscovery(form.target, nextForm.target)
-      const allowAutoSelect = !cleanedIcon.draftIcon && !cleanedIcon.draftDataUrl
-      void fetchFormWebIcons({ targetOverride: trimmed, automatic: true, delayMs: immediate ? 0 : 450, allowAutoSelect })
-    } else {
-      lastWebIconUrlRef.current = ''
-    }
-  }
-
-  function handleItemTargetBlur() {
-    if (!editing || form.targetKind !== 'url') return
-    const trimmed = form.target.trim()
-    if (!isAutoDiscoverableWebUrl(trimmed)) return
-    const pendingAutomatic = webIconDiscovery.progress.active && webIconDiscovery.progress.automatic && webIconDiscovery.progress.found === 0
-    if (pendingAutomatic || lastWebIconUrlRef.current !== trimmed) {
-      void fetchFormWebIcons({
-        targetOverride: trimmed,
-        automatic: true,
-        delayMs: 0,
-        allowAutoSelect: !form.icon.draftIcon && !form.icon.draftDataUrl,
-      })
-    }
-  }
-
-  function openAdd() {
-    openAddFromTarget(() => desktopItemCreationTarget(doc, resolveGroupSelection(doc, groupId)))
-  }
-
-  function openAddInContainer(container: CollectionContainer) {
-    openAddFromTarget(() => containerItemCreationTarget(doc, container))
-  }
-
-  function openAddFromTarget(resolveTarget: () => ItemCreationTarget) {
-    itemDialogSessionSeqRef.current += 1
-    lastWebIconUrlRef.current = ''
-    cancelWebIconDiscovery()
-    setItemIconLoading(false)
-    try {
-      const target = resolveTarget()
-      const defaultKind = activeCategory.allowedTargetKinds[0]
-      setEditing(itemTemplate(defaultKind, target.groupId, target.containerId))
-      setForm(createEmptyItemForm(target.groupId, defaultKind))
-    } catch (e) {
-      showToast(errorMessage(e, '请先创建分组，再添加收藏项'), 'error')
-    }
-  }
-
-  function openEdit(item: CollectionItem) {
-    itemDialogSessionSeqRef.current += 1
-    lastWebIconUrlRef.current = ''
-    cancelWebIconDiscovery()
-    setItemIconLoading(false)
-    setEditing(item); setForm(itemFormFromItem(item)); setContextMenu(null)
-    if (item.target.kind === 'url' && !item.icon && isAutoDiscoverableWebUrl(item.target.url)) {
-      void fetchFormWebIcons({
-        targetOverride: item.target.url.trim(),
-        automatic: true,
-        delayMs: 0,
-        allowAutoSelect: true,
-        sessionSeq: itemDialogSessionSeqRef.current,
-      })
-    }
-  }
-
-  function openAddContainer() {
-    if (!resolveGroupSelection(doc, groupId)) { showToast('请先创建分组，再添加收纳夹', 'error'); return }
-    setEditingContainer(null)
-    setContainerForm({ ...EMPTY_CONTAINER_FORM })
-    setContainerEditorOpen(true)
-  }
-
-  function openEditContainer(container: CollectionContainer) {
-    setEditingContainer(container)
-    setContainerForm({ id: container.id, name: container.name })
-    setContainerEditorOpen(true)
-    setContextMenu(null)
-  }
-
-  async function saveItem() {
-    if (!client || !editing) return
-    const targetKindDef = targetKindDefinition(form.targetKind)
-    const targetValue = form.target.trim()
-    const targetError = targetKindDef.validateTarget(targetValue)
-    if (targetError) { showToast(targetError, 'error'); return }
-    const name = targetKindDef.id === 'url' ? form.name.trim() : (form.name.trim() || deriveNameFromTarget(targetValue)).trim()
-    if (!name && (targetKindDef.id !== 'url' || editing.id)) { showToast('名称不能为空', 'error'); return }
-    itemDialogSessionSeqRef.current += 1
-    lastWebIconUrlRef.current = ''
-    cancelWebIconDiscovery()
-    setItemIconLoading(false)
-    setItemSaving(true)
-    try {
-      const now = Date.now()
-      const nowText = new Date(now).toISOString()
-      let targetGroupId = groupIdForPage(form.groupId)
-      const newGroupName = form.newGroupName.trim()
-      if (editing.containerId) {
-        if (newGroupName) { showToast('收纳夹内项目跟随收纳夹分组，不能新建分组', 'error'); return }
-        try { assertItemCreationTarget(doc, { groupId: targetGroupId, containerId: editing.containerId }) }
-        catch (e) { showToast(errorMessage(e, '收纳夹内项目必须属于收纳夹所在分组'), 'error'); return }
-      }
-      let targetDoc = doc
-      if (newGroupName) {
-        const newGroupId = createGroupID()
-        const afterGroupAdd = await client.request<CategoryWorkspaceView>('collections.groups.add', requestParams({ group: { id: newGroupId, name: newGroupName } }))
-        applyWorkspace(afterGroupAdd)
-        targetDoc = afterGroupAdd
-        targetGroupId = newGroupId
-      }
-      if (!newGroupName && !doc.groups.some(group => group.id === targetGroupId)) { showToast('请选择有效分类', 'error'); return }
-      assertItemCreationTarget(targetDoc, { groupId: targetGroupId, containerId: editing.containerId })
-      const draftIcon = await resolveFormDraftIcon()
-      const payload: CollectionItemFormPayload = {
-        id: editing.id || createID(),
-        name: editing.id && name === editing.name ? undefined : name,
-        target: targetKindDef.buildTarget(targetValue),
-        groupId: targetGroupId,
-        pageOrder: editing.pageOrder,
-        containerId: editing.containerId,
-        createdAt: editing.createdAt || nowText,
-        updatedAt: nowText,
-        createdAtMs: editing.createdAtMs || now,
-        updatedAtMs: now,
-        layout: editing.layout,
-        icon: editing.id && sameDesktopIcon(editing.icon, draftIcon) ? undefined : draftIcon,
-      }
-      const nextDoc = await client.request<CategoryWorkspaceView>(editing.id ? 'collections.items.update' : 'collections.items.add', requestParams({ item: payload }))
-      applyWorkspace(nextDoc); setEditing(null)
-      if (newGroupName) commitGroupSelection(targetGroupId)
-    } catch (e) { showToast(errorMessage(e, `保存${targetKindDef.singularLabel}失败`), 'error') } finally { setItemSaving(false) }
-  }
-
-  async function createItemFromClipboardText(text: string) {
-    if (!client) return
-    const parsed = parseClipboardTextTarget(text)
-    if (!parsed) {
-      showToast('不支持此粘贴内容：仅支持 http/https 网址、真实文件夹路径、真实文件路径', 'warning')
-      return
-    }
-
-    setContextMenu(null)
-    try {
-      const resolved = parsed.kind === 'path'
-        ? resolvedClipboardTargetFromPathInspection(await invoke<ClipboardPathInspection>('inspect_path_target', { path: parsed.target }))
-        : parsed
-      const created = await createResolvedClipboardItem(resolved)
-      if (resolved.categoryId === 'url') {
-        if (created.warnings.length) showToast(created.warnings.join('；'), 'warning')
-        return
-      }
-      const itemLabel = targetKindDefinition(resolved.categoryId).singularLabel
-      if (created.warnings.length) {
-        showToast(`已创建${itemLabel}：${resolved.name}；${created.warnings.join('；')}`, 'warning')
-      } else {
-        showToast(`已创建${itemLabel}：${resolved.name}`, 'success')
-      }
-      void autoApplyClipboardItemIcon(created.categoryId, created.itemId, resolved).then(iconResult => {
-        if (iconResult.doc) applyWorkspace(iconResult.doc)
-        else if (iconResult.warning) showToast(`${resolved.name}：${iconResult.warning}`, 'warning')
-      })
-    } catch (e) {
-      showToast(errorMessage(e, '粘贴内容不支持创建图标'), 'warning')
-    }
-  }
-
-  async function createResolvedClipboardItem(target: ResolvedClipboardTextTarget): Promise<{ categoryId: CollectionCategoryId; itemId: string; warnings: string[] }> {
-    if (!client) throw new Error('后台未连接，无法创建图标')
-    const targetKindDef = targetKindDefinition(target.categoryId)
-    const targetError = targetKindDef.validateTarget(target.target)
-    if (targetError) throw new Error(targetError)
-
-    const currentCategoryId = activeCategoryIdRef.current
-    const destCategoryId: CollectionCategoryId = categoryAllowsTargetKind(currentCategoryId, target.categoryId)
-      ? currentCategoryId
-      : target.categoryId
-    const destCategory = categoryDefinition(destCategoryId)
-
-    const targetDoc = currentCategoryId === destCategoryId
-      ? docRef.current
-      : await client.request<CategoryWorkspaceView>('collections.category.get', requestParamsForCategory(destCategoryId))
-    const selectionSnapshot: Partial<Record<CollectionCategoryId, string>> = {
-      ...uiStateRef.current.groupIdByCategory,
-      ...(docRef.current.id === currentCategoryId ? { [currentCategoryId]: groupIdRef.current } : {}),
-    }
-    const targetGroupId = resolveGroupSelection(targetDoc, selectionSnapshot[destCategoryId] ?? targetDoc.uiState.groupIdByCategory[destCategoryId] ?? DEFAULT_GROUP_ID)
-    if (!targetGroupId) throw new Error(`请先创建${destCategory.label}分组，再粘贴创建图标`)
-
-    const now = Date.now()
-    const itemId = createID()
-    const item: CollectionItemFormPayload = {
-      id: itemId,
-      name: target.categoryId === 'url' ? '' : target.name.trim() || deriveNameFromTarget(target.target),
-      target: targetKindDef.buildTarget(target.target),
-      groupId: targetGroupId,
-      pageOrder: 0,
-      createdAt: new Date(now).toISOString(),
-      updatedAt: new Date(now).toISOString(),
-      createdAtMs: now,
-      updatedAtMs: now,
-      icon: null,
-    }
-    const nextDoc = await client.request<CategoryWorkspaceView>('collections.items.add', requestParamsForCategory(destCategoryId, { item }))
-
-    if (destCategoryId === currentCategoryId) {
-      applyWorkspace(nextDoc)
-      cancelWebIconDiscovery()
-      return { categoryId: destCategoryId, itemId, warnings: [] }
-    }
-
-    categorySwitchSeqRef.current += 1
-    activeCategoryIdRef.current = destCategoryId
-    docRef.current = nextDoc
-    groupIdRef.current = targetGroupId
-    warmWorkspaceIcons(client, nextDoc, targetGroupId)
-    setActiveCategoryId(destCategoryId)
-    setGroupId(targetGroupId)
-    setDoc(nextDoc)
-    updateWallpaperDeckCategory(nextDoc)
-    setSearch('')
-    setEditing(null)
-    setContainerView(null)
-    setContainerDropViewState(null)
-    cancelWebIconDiscovery()
-    const warnings: string[] = []
-    try {
-      await persistUIState(
-        {
-          activeCategoryId: destCategoryId,
-          groupSelections: {
-            ...selectionSnapshot,
-            [destCategoryId]: targetGroupId,
-          },
-        },
-        { rethrow: true },
-      )
-    } catch (e) {
-      warnings.push(errorMessage(e, '保存上次分类失败'))
-    }
-
-    return { categoryId: destCategoryId, itemId, warnings }
-  }
-
-  async function autoApplyClipboardItemIcon(categoryId: CollectionCategoryId, itemId: string, target: ResolvedClipboardTextTarget): Promise<{ doc: CategoryWorkspaceView | null; warning?: string }> {
-    if (!client) return { doc: null, warning: '后台未连接，无法保存图标' }
-    try {
-      const icon = await firstClipboardIcon(target)
-      return { doc: await client.request<CategoryWorkspaceView>('collections.icon.save', requestParamsForCategory(categoryId, { id: itemId, icon })) }
-    } catch (e) {
-      return { doc: null, warning: `自动图标获取失败：${errorMessage(e, '未知错误')}` }
-    }
-  }
-
-  async function firstClipboardIcon(target: ResolvedClipboardTextTarget): Promise<DesktopIcon> {
-    if (!client) throw new Error('后台未连接，无法保存图标')
-    const dataUrl = await invoke<string>('system_icon_data_url', { path: target.target })
-    const asset = await client.request<DesktopAsset>('collections.assets.import', { kind: 'icon', dataUrl })
-    return { kind: 'image', assetId: asset.id }
-  }
-
-  async function removeItem(item: CollectionItem) {
-    if (!client) return
-    setConfirmSubmitting(true)
-    try { applyWorkspace(await client.request<CategoryWorkspaceView>('collections.items.remove', requestParams({ id: item.id }))); setConfirm(null); setContextMenu(null) }
-    catch (e) { showToast(errorMessage(e, `删除${activeCategory.singularLabel}失败`), 'error') }
-    finally { setConfirmSubmitting(false) }
-  }
-
-  async function openItem(item: CollectionItem) {
-    if (!client) return
-    setContextMenu(null)
-    const itemTargetKind = targetKindDefinition(item.target.kind)
-    try { await client.request('collections.items.open', requestParams({ id: item.id })) }
-    catch (e) { showToast(errorMessage(e, itemTargetKind.openError), 'error') }
-  }
-
-  async function moveItemToGroup(item: CollectionItem, targetGroupId: string) {
-    if (!client || item.groupId === targetGroupId) return
-    setContextMenu(null)
-    try { applyWorkspace(await client.request<CategoryWorkspaceView>('collections.items.move-to-group', requestParams({ id: item.id, groupId: targetGroupId }))) }
-    catch (e) { showToast(errorMessage(e, '移动到分组失败'), 'error') }
-  }
-
-  async function copyItemToGroup(item: CollectionItem, targetGroupId: string) {
-    if (!client || item.groupId === targetGroupId) return
-    setContextMenu(null)
-    try { applyWorkspace(await client.request<CategoryWorkspaceView>('collections.items.copy-to-group', requestParams({ id: item.id, groupId: targetGroupId }))) }
-    catch (e) { showToast(errorMessage(e, '复制到分组失败'), 'error') }
-  }
-
-  async function saveItemContainer(ids: string[], containerId: string) {
-    if (!client || !ids.length) return
-    setContextMenu(null)
-    try { applyWorkspace(await client.request<CategoryWorkspaceView>('collections.items.container.save', requestParams({ ids, containerId }))) }
-    catch (e) { showToast(errorMessage(e, '移动到收纳夹失败'), 'error') }
-  }
-
-  async function createContainerFromItems(sourceItemId: string, targetItemId: string, layout: NonNullable<CollectionItem['layout']>) {
-    if (!client) return
-    try {
-      const nextDoc = await client.request<CategoryWorkspaceView>('collections.containers.create-from-items', requestParams({ sourceItemId, targetItemId, layout }))
-      applyWorkspace(nextDoc)
-      const movedItem = nextDoc.items.find(item => item.id === sourceItemId)
-      const nextContainer = movedItem?.containerId ? nextDoc.containers.find(container => container.id === movedItem.containerId) : null
-      setContainerDropViewState(null)
-      if (nextContainer) setContainerView(nextContainer)
-    } catch (e) { showToast(errorMessage(e, '自动创建收纳夹失败'), 'error') }
-  }
-
-  async function placeContainerItems(containerId: string, movedId: string | null, placements: ContainerGridPlacement[]) {
-    if (!client || !placements.length) return
-    const previousDoc = docRef.current
-    const optimisticDoc: CategoryWorkspaceView = {
-      ...previousDoc,
-      items: previousDoc.items.map(item => {
-        const placement = placements.find(currentPlacement => currentPlacement.id === item.id)
-        if (!placement && item.id !== movedId) return item
-        return {
-          ...item,
-          containerId: item.id === movedId ? containerId : item.containerId,
-          containerLayout: placement?.layout ?? item.containerLayout,
-        }
-      }),
-    }
-    docRef.current = optimisticDoc
-    setDoc(optimisticDoc)
-    try {
-      const nextDoc = await client.request<CategoryWorkspaceView>('collections.container.items.place', requestParams({ containerId, movedId: movedId || undefined, items: placements }))
-      applyWorkspace(nextDoc)
-    } catch (e) {
-      docRef.current = previousDoc
-      setDoc(previousDoc)
-      showToast(errorMessage(e, '保存收纳夹布局失败'), 'error')
-    }
+  async function pickDataDir() {
+    setLifecycleBusy(true); setError(null)
+    try { const next = await invoke<DataDirStatus | null>('pick_data_dir'); if (next) setStatus(next); await connect() }
+    catch (e) { setPhase('failed'); setError(errorMessage(e, '切换数据目录失败')); await refreshStatus() }
+    finally { setLifecycleBusy(false) }
   }
 
   function openDesktopEntry(entry: DesktopGridEntry) {
-    if (entry.kind === 'item' && entry.item) void openItem(entry.item)
-    if (entry.kind === 'container' && entry.container) { setKeyboardSelection(null); setContainerDropViewState(null); setContainerView(entry.container); setContextMenu(null) }
-  }
-
-  function closeContextMenu() {
-    setContextMenu(null)
+    if (entry.kind === 'item' && entry.item) void mutations.openItem(entry.item)
+    if (entry.kind === 'container' && entry.container) {
+      setKeyboardSelection(null)
+      setContainerDropViewState(null)
+      setContainerView(entry.container)
+      setContextMenu(null)
+    }
   }
 
   function openContainerItemContextMenu(container: CollectionContainer | null, item: CollectionItem, x: number, y: number) {
@@ -987,734 +591,8 @@ export function App() {
   }
 
   function createItemFromContextMenu(menu: BlankContextMenuState) {
-    if (menu.kind === 'container-blank') openAddInContainer(menu.container)
-    else openAdd()
-  }
-
-  async function saveDesktopLayouts(patches: DesktopGridLayoutPatch[]) {
-    if (!client || patches.length === 0) return
-    const previousDoc = docRef.current
-    const optimisticDoc: CategoryWorkspaceView = {
-      ...previousDoc,
-      items: previousDoc.items.map(item => {
-        const patch = patches.find(currentPatch => currentPatch.kind === 'item' && currentPatch.id === item.id)
-        return patch ? { ...item, layout: patch.layout } : item
-      }),
-      containers: previousDoc.containers.map(container => {
-        const patch = patches.find(currentPatch => currentPatch.kind === 'container' && currentPatch.id === container.id)
-        return patch ? { ...container, layout: patch.layout } : container
-      }),
-    }
-    docRef.current = optimisticDoc
-    setDoc(optimisticDoc)
-    try {
-      const nextDoc = await client.request<CategoryWorkspaceView>('collections.desktop.layout.save', requestParams({ groupId, items: patches }))
-      applyWorkspace(nextDoc)
-    } catch (e) {
-      docRef.current = previousDoc
-      setDoc(previousDoc)
-      showToast(errorMessage(e, '保存桌面布局失败'), 'error')
-    }
-  }
-
-  async function extractContainerItemToDesktop(containerId: string, itemId: string, patches: DesktopGridLayoutPatch[]) {
-    if (!client || patches.length === 0) return
-    const previousDoc = docRef.current
-    const previousContainerView = containerView
-    let optimisticDoc: CategoryWorkspaceView
-    try {
-      optimisticDoc = applyContainerItemDesktopExtractionView(previousDoc, containerId, itemId, patches)
-    } catch (e) {
-      showToast(errorMessage(e, '移出到桌面失败'), 'error')
-      return
-    }
-    setContainerDropViewState(null)
-    setContainerView(null)
-    docRef.current = optimisticDoc
-    setDoc(optimisticDoc)
-    try {
-      const nextDoc = await client.request<CategoryWorkspaceView>('collections.container.item.extract-to-desktop', requestParams({ containerId, itemId, items: patches }))
-      applyWorkspace(nextDoc)
-    } catch (e) {
-      docRef.current = previousDoc
-      setDoc(previousDoc)
-      setContainerView(previousContainerView)
-      showToast(errorMessage(e, '移出到桌面失败'), 'error')
-    }
-  }
-
-  function clearHoverOpenTimer() {
-    if (hoverOpenTimerRef.current == null) return
-    window.clearTimeout(hoverOpenTimerRef.current)
-    hoverOpenTimerRef.current = null
-    hoverOpenTargetIdRef.current = null
-  }
-
-  function setDesktopDragState(next: DesktopDragState | ((current: DesktopDragState) => DesktopDragState)) {
-    const resolved = typeof next === 'function' ? next(desktopDragRef.current) : next
-    desktopDragRef.current = resolved
-    setDesktopDrag(resolved)
-  }
-
-  function setContainerExtractDragState(next: ContainerExtractDragState | ((current: ContainerExtractDragState) => ContainerExtractDragState)) {
-    const resolved = typeof next === 'function' ? next(containerExtractDragRef.current) : next
-    containerExtractDragRef.current = resolved
-    setContainerExtractDrag(resolved)
-  }
-
-  function setContainerDropViewState(next: CollectionContainer | null) {
-    containerDropViewRef.current = next
-    setContainerDropView(next)
-  }
-
-  function handleDesktopDragStart(event: DesktopGridDragEvent) {
-    clearHoverOpenTimer()
-    if (event.entry.kind !== 'item' || !event.entry.item) return
-    setDesktopDragState({ item: event.entry.item, mode: event.dragMode })
-  }
-
-  function handleDesktopDragMove(event: DesktopGridDragEvent) {
-    if (event.entry.kind !== 'item' || !event.entry.item) return
-    updateDesktopDragFromEvent(event)
-  }
-
-  function updateDesktopDragFromEvent(event: DesktopGridDragEvent, resolvedDropIntent = resolveDesktopDropIntent(event, desktopDragRef.current, activeDropContainer())) {
-    const hoverContainer = event.hoverContainer?.container
-    const hoverTarget = event.hoverTarget
-    const nextMode = resolveDesktopDragMode(event, resolvedDropIntent)
-    setDesktopDragState(current => {
-      if (current && current.item.id === event.entry.id) {
-        return {
-          ...current,
-          mode: nextMode,
-          hoverTargetId: hoverTarget?.entry.id,
-          hoverTargetKind: hoverTarget?.entry.kind,
-          dropIntent: resolvedDropIntent,
-        }
-      }
-      return event.entry.kind === 'item' && event.entry.item ? {
-        item: event.entry.item,
-        mode: nextMode,
-        hoverTargetId: hoverTarget?.entry.id,
-        hoverTargetKind: hoverTarget?.entry.kind,
-        dropIntent: resolvedDropIntent,
-      } : current
-    })
-    if (event.dragMode !== 'overlay' || !hoverContainer) {
-      clearHoverOpenTimer()
-      return
-    }
-    if (activeDropContainer()?.id === hoverContainer.id) {
-      clearHoverOpenTimer()
-      setDesktopDragState(current => current && current.item.id === event.entry.id ? { ...current, dropIntent: { kind: 'container', containerId: hoverContainer.id } } : current)
-      return
-    }
-    if (hoverOpenTargetIdRef.current === hoverContainer.id) return
-    clearHoverOpenTimer()
-    hoverOpenTargetIdRef.current = hoverContainer.id
-    hoverOpenTimerRef.current = window.setTimeout(() => {
-      hoverOpenTimerRef.current = null
-      hoverOpenTargetIdRef.current = null
-      openDropContainer(hoverContainer)
-      setDesktopDragState(current => current && current.item.id === event.entry.id ? { ...current, dropIntent: { kind: 'container', containerId: hoverContainer.id } } : current)
-    }, CONTAINER_HOVER_OPEN_MS)
-  }
-
-  function activeDropContainer(): CollectionContainer | null {
-    return containerExtractDragRef.current?.mode === 'desktop' ? containerDropViewRef.current : containerView
-  }
-
-  function openDropContainer(container: CollectionContainer) {
-    if (containerExtractDragRef.current?.mode === 'desktop') setContainerDropViewState(container)
-    else setContainerView(container)
-  }
-
-  function handleDesktopDragEnd(event: DesktopGridDragEvent, patches: DesktopGridLayoutPatch[]) {
-    clearHoverOpenTimer()
-    const drag = desktopDragRef.current
-    const dropIntent = resolveDesktopDropIntent(event, drag, activeDropContainer())
-    if (dropIntent?.kind === 'container' && drag && event.entry.kind === 'item') {
-      if (!commitItemContainerDrop(dropIntent.containerId, event, drag.item.id, activeDropContainer())) {
-        setDesktopDragState(null)
-        return { handled: true, clearReleaseLayouts: true }
-      }
-      setDesktopDragState(null)
-      return { handled: true, clearReleaseLayouts: true }
-    }
-    if (dropIntent?.kind === 'new-container' && drag && event.entry.kind === 'item') {
-      void createContainerFromItems(drag.item.id, dropIntent.targetItemId, dropIntent.layout)
-      setDesktopDragState(null)
-      return { handled: true, clearReleaseLayouts: true }
-    }
-    if (event.dragMode === 'overlay') {
-      setDesktopDragState(null)
-      return { handled: true, clearReleaseLayouts: true }
-    }
-    setDesktopDragState(null)
-    if (patches.length) void saveDesktopLayouts(patches)
-    return true
-  }
-
-  function commitItemContainerDrop(containerId: string, event: DesktopGridDragEvent, movedItemId: string, openContainer: CollectionContainer | null): boolean {
-    const resolution = resolveContainerDrop(containerId, event, movedItemId, openContainer)
-    if (resolution.kind === 'invalid') return false
-    if (resolution.kind === 'icon') {
-      void saveItemContainer([movedItemId], containerId)
-      return true
-    }
-    void placeContainerItems(containerId, movedItemId, resolution.placements)
-    return true
-  }
-
-  function resolveContainerDrop(containerId: string, event: DesktopGridDragEvent, movedItemId: string, openContainer: CollectionContainer | null): ContainerDropResolution {
-    const containerGrid = latestContainerGridApi(containerId)
-    const surface = resolveContainerDropSurface(containerId, openContainer, Boolean(containerGrid))
-    if (surface === 'icon') return { kind: 'icon' }
-    if (!containerGrid) {
-      showToast('收纳夹投放区域尚未就绪，请重新拖入', 'error')
-      return { kind: 'invalid' }
-    }
-    const dropLayout = containerGrid.layoutFromClientPoint(event.clientX, event.clientY, event.offsetX, event.offsetY)
-    if (!dropLayout) return { kind: 'invalid' }
-    const placements = containerGrid.placementsForDrop(movedItemId, dropLayout)
-    if (!placements.some(placement => placement.id === movedItemId)) {
-      showToast('收纳夹投放布局缺少当前拖拽图标', 'error')
-      return { kind: 'invalid' }
-    }
-    return { kind: 'grid', placements }
-  }
-
-  function latestContainerGridApi(containerId: string): ContainerGridApi | null {
-    const apis = containerGridApiByIdRef.current.get(containerId)
-    if (!apis?.size) return null
-    const orderedApis = Array.from(apis.values())
-    return orderedApis[orderedApis.length - 1] || null
-  }
-
-  function handleDesktopDragCancel() {
-    clearHoverOpenTimer()
-    setDesktopDragState(null)
-  }
-
-  function handleContainerItemDragStart(event: ContainerItemDragEvent) {
-    if (!containerView) return
-    if (event.item.containerId !== containerView.id) {
-      showToast(`收藏项不在当前收纳夹中：${event.item.name}`, 'error')
-      return
-    }
-    setContainerDropViewState(null)
-    setDesktopDragState(null)
-    setContainerExtractDragState({ containerId: containerView.id, item: event.item, mode: 'container' })
-  }
-
-  function handleContainerItemDragMove(event: ContainerItemDragEvent) {
-    if (!containerView) return
-    const previousDrag = containerExtractDragRef.current
-    const mode = resolveContainerExtractNextDragMode(previousDrag?.mode, event, event.boundary)
-    const desktopDrag = mode === 'desktop' ? toDesktopExternalDrag(event) : undefined
-    const projection = desktopDrag ? desktopGridApiRef.current?.projectExternalItemDrag(desktopDrag, desktopDragRef.current, activeDropContainer()) : null
-    setContainerExtractDragState(current => current && current.item.id === event.item.id ? {
-      ...current,
-      desktopDrag,
-      mode,
-    } : current)
-    if (mode === 'desktop' && projection) {
-      updateDesktopDragFromEvent(projection.event, projection.dropIntent)
-    } else if (mode === 'desktop') {
-      clearHoverOpenTimer()
-      setContainerDropViewState(null)
-      setDesktopDragState(null)
-    } else if (mode === 'container') {
-      clearHoverOpenTimer()
-      setContainerDropViewState(null)
-      setDesktopDragState(null)
-    }
-  }
-
-  function handleContainerItemDragEnd(event: ContainerItemDragEvent) {
-    const drag = containerExtractDragRef.current
-    if (!drag || !containerView || drag.item.id !== event.item.id) {
-      setContainerExtractDragState(null)
-      return undefined
-    }
-    const mode = resolveContainerExtractNextDragMode(drag.mode, event, event.boundary)
-    if (mode !== 'desktop') {
-      setContainerExtractDragState(null)
-      setContainerDropViewState(null)
-      setDesktopDragState(null)
-      return undefined
-    }
-    const projection = desktopGridApiRef.current?.projectExternalItemDrag(toDesktopExternalDrag(event), desktopDragRef.current, activeDropContainer())
-    if (!projection) {
-      showToast('桌面投放位置不可用，请重新拖出', 'error')
-      setContainerExtractDragState(null)
-      setContainerDropViewState(null)
-      setDesktopDragState(null)
-      return { handled: true, clearReleaseLayouts: true }
-    }
-    if (projection.dropIntent?.kind === 'container') {
-      const targetContainerId = projection.dropIntent.containerId
-      if (!commitItemContainerDrop(targetContainerId, projection.event, drag.item.id, activeDropContainer())) {
-        setContainerExtractDragState(null)
-        setContainerDropViewState(null)
-        setDesktopDragState(null)
-        return { handled: true, clearReleaseLayouts: true }
-      }
-      const targetContainer = doc.containers.find(container => container.id === targetContainerId) || null
-      setContainerView(targetContainer)
-      setContainerDropViewState(null)
-      setContainerExtractDragState(null)
-      setDesktopDragState(null)
-      return { handled: true, clearReleaseLayouts: true }
-    }
-    if (projection.dropIntent?.kind === 'new-container') {
-      void createContainerFromItems(drag.item.id, projection.dropIntent.targetItemId, projection.dropIntent.layout)
-      setContainerView(null)
-      setContainerDropViewState(null)
-      setContainerExtractDragState(null)
-      setDesktopDragState(null)
-      return { handled: true, clearReleaseLayouts: true }
-    }
-    if (projection.event.dragMode === 'overlay') {
-      setContainerExtractDragState(null)
-      setContainerDropViewState(null)
-      setDesktopDragState(null)
-      return { handled: true, clearReleaseLayouts: true }
-    }
-    if (!projection.patches.length) {
-      showToast('桌面投放布局缺少拖出图标，请重新拖出', 'error')
-      setContainerExtractDragState(null)
-      setContainerDropViewState(null)
-      setDesktopDragState(null)
-      return { handled: true, clearReleaseLayouts: true }
-    }
-    void extractContainerItemToDesktop(drag.containerId, drag.item.id, projection.patches)
-    setContainerExtractDragState(null)
-    setContainerDropViewState(null)
-    setDesktopDragState(null)
-    return { handled: true, clearReleaseLayouts: true }
-  }
-
-  function handleContainerItemDragCancel() {
-    clearHoverOpenTimer()
-    setContainerExtractDragState(null)
-    setContainerDropViewState(null)
-    setDesktopDragState(null)
-  }
-
-  function toDesktopExternalDrag(event: ContainerItemDragEvent): DesktopGridExternalItemDrag {
-    return { item: event.item, clientX: event.clientX, clientY: event.clientY, offsetX: event.offsetX, offsetY: event.offsetY, modifiers: event.modifiers }
-  }
-
-  function openGroupEditor(group?: CollectionGroup) {
-    setGroupForm(group ? { id: group.id, name: group.name } : EMPTY_GROUP_FORM); setGroupEditorOpen(true)
-  }
-
-  async function saveGroup() {
-    if (!client) return
-    const name = groupForm.name.trim()
-    if (!name) { showToast('分组名称不能为空', 'error'); return }
-    const id = groupForm.id || createGroupID()
-    setGroupSaving(true)
-    try {
-      const method = groupForm.id ? 'collections.groups.update' : 'collections.groups.add'
-      applyWorkspace(await client.request<CategoryWorkspaceView>(method, requestParams({ group: { id, name } })))
-      setGroupEditorOpen(false)
-    } catch (e) { showToast(errorMessage(e, '保存分组失败'), 'error') } finally { setGroupSaving(false) }
-  }
-
-  async function removeGroup(group: CollectionGroup) {
-    if (!client) return
-    setConfirmSubmitting(true)
-    try {
-      const nextDoc = await client.request<CategoryWorkspaceView>('collections.groups.remove', requestParams({ id: group.id }))
-      applyWorkspace(nextDoc); setConfirm(null); setGroupEditorOpen(false)
-      if (groupId === group.id) commitGroupSelection(resolveGroupSelection(nextDoc, ''))
-    } catch (e) { showToast(errorMessage(e, '删除分组失败'), 'error') } finally { setConfirmSubmitting(false) }
-  }
-
-  async function saveGroupOrder(groupOrder: string[]) {
-    if (!client) return
-    setGroupSaving(true)
-    try {
-      const nextDoc = await client.request<CategoryWorkspaceView>('collections.groups.order.save', requestParams({ groupOrder }))
-      applyWorkspace(nextDoc)
-      commitGroupSelection(resolveGroupSelection(nextDoc, groupId))
-    } catch (e) { showToast(errorMessage(e, '保存分组顺序失败'), 'error') } finally { setGroupSaving(false) }
-  }
-
-  async function saveContainer() {
-    if (!client) return
-    const name = containerForm.name.trim()
-    if (!name) { showToast('收纳夹名称不能为空', 'error'); return }
-    setContainerSaving(true)
-    try {
-      const id = editingContainer?.id || createID()
-      const now = Date.now()
-      const nowText = new Date(now).toISOString()
-      const targetGroupId = editingContainer?.groupId || resolveGroupSelection(doc, groupId)
-      if (!targetGroupId) { showToast('请先创建分组，再添加收纳夹', 'error'); return }
-      const payload: CollectionContainer = {
-        id,
-        name,
-        groupId: targetGroupId,
-        pageOrder: editingContainer?.pageOrder || 0,
-        createdAt: editingContainer?.createdAt || nowText,
-        updatedAt: nowText,
-        createdAtMs: editingContainer?.createdAtMs || now,
-        updatedAtMs: now,
-        layout: editingContainer?.layout,
-      }
-      const nextDoc = await client.request<CategoryWorkspaceView>(editingContainer ? 'collections.containers.update' : 'collections.containers.add', requestParams({ container: payload }))
-      applyWorkspace(nextDoc); setContainerEditorOpen(false); setEditingContainer(null)
-    } catch (e) { showToast(errorMessage(e, '保存收纳夹失败'), 'error') } finally { setContainerSaving(false) }
-  }
-
-  async function renameContainer(container: CollectionContainer, name: string) {
-    if (!client) throw new Error('后台未连接，无法重命名收纳夹')
-    const nextName = name.trim()
-    if (!nextName) throw new Error('收纳夹名称不能为空')
-    if (nextName === container.name) return
-    try {
-      const now = Date.now()
-      const nextDoc = await client.request<CategoryWorkspaceView>('collections.containers.update', requestParams({ container: {
-        ...container,
-        name: nextName,
-        updatedAt: new Date(now).toISOString(),
-        updatedAtMs: now,
-      } }))
-      applyWorkspace(nextDoc)
-    } catch (e) {
-      const message = errorMessage(e, '重命名收纳夹失败')
-      showToast(message, 'error')
-      throw new Error(message)
-    }
-  }
-
-  async function removeContainer(container: CollectionContainer) {
-    if (!client) return
-    setConfirmSubmitting(true)
-    try { applyWorkspace(await client.request<CategoryWorkspaceView>('collections.containers.remove', requestParams({ id: container.id }))); setConfirm(null); setContainerView(null); setContextMenu(null) }
-    catch (e) { showToast(errorMessage(e, '删除收纳夹失败'), 'error') }
-    finally { setConfirmSubmitting(false) }
-  }
-
-  function updateFormIconDraft(icon: DesktopIcon | null) {
-    webIconAutoSelectRef.current = false
-    setForm(current => ({ ...current, icon: { ...current.icon, draftIcon: icon, draftCandidateId: undefined, draftDataUrl: undefined } }))
-  }
-
-  function selectFormIconCandidate(candidate: IconAppearanceCandidate) {
-    webIconAutoSelectRef.current = false
-    setForm(current => ({
-      ...current,
-      icon: {
-        ...current.icon,
-        draftIcon: candidate.icon || null,
-        draftCandidateId: candidate.id,
-        draftDataUrl: candidate.dataUrl,
-      },
-    }))
-  }
-
-  async function resolveFormDraftIcon(): Promise<DesktopIcon | null> {
-    if (!form.icon.draftDataUrl) return form.icon.draftIcon
-    if (!client) throw new Error('后台未连接，无法保存图标')
-    const asset = await client.request<DesktopAsset>('collections.assets.import', { kind: 'icon', dataUrl: form.icon.draftDataUrl })
-    return { kind: 'image', assetId: asset.id }
-  }
-
-  async function importIconDataUrl(dataUrl: string, label: string, sessionSeq = itemDialogSessionSeqRef.current) {
-    if (!client || sessionSeq !== itemDialogSessionSeqRef.current) return
-    webIconAutoSelectRef.current = false
-    const asset = await client.request<DesktopAsset>('collections.assets.import', { kind: 'icon', dataUrl })
-    if (sessionSeq !== itemDialogSessionSeqRef.current) return
-    client.warmIcons([asset.id], 'high')
-    const icon: DesktopIcon = { kind: 'image', assetId: asset.id }
-    setForm(current => ({
-      ...current,
-      icon: {
-        draftIcon: icon,
-        candidates: upsertIconCandidate(current.icon.candidates, { id: importedIconCandidateId(asset.id), label, icon }),
-      },
-    }))
-  }
-
-  async function pasteFormIconImage() {
-    if (!client || !editing) return
-    const sessionSeq = itemDialogSessionSeqRef.current
-    setItemIconLoading(true)
-    try {
-      const dataUrl = await clipboardImageDataUrlFromClipboard()
-      await importIconDataUrl(dataUrl, '剪贴板图片', sessionSeq)
-    } catch (e) { if (sessionSeq === itemDialogSessionSeqRef.current) showToast(errorMessage(e, '粘贴剪贴板图片失败'), 'error') }
-    finally { if (sessionSeq === itemDialogSessionSeqRef.current) setItemIconLoading(false) }
-  }
-
-  async function fetchFormSystemIcon() {
-    if (!client || !editing) return
-    const target = form.target.trim()
-    const targetError = editingTargetKind.validateTarget(target)
-    if (targetError) { showToast(targetError, 'error'); return }
-    const sessionSeq = itemDialogSessionSeqRef.current
-    setItemIconLoading(true)
-    try {
-      const dataUrl = await invoke<string>('system_icon_data_url', { path: target })
-      if (sessionSeq !== itemDialogSessionSeqRef.current) return
-      const asset = await client.request<DesktopAsset>('collections.assets.import', { kind: 'icon', dataUrl })
-      if (sessionSeq !== itemDialogSessionSeqRef.current) return
-      client.warmIcons([asset.id], 'high')
-      const icon: DesktopIcon = { kind: 'image', assetId: asset.id }
-      setForm(current => ({
-        ...current,
-        icon: {
-          draftIcon: icon,
-          candidates: upsertIconCandidate(current.icon.candidates, { id: systemIconCandidateIdForTarget(target), label: '系统图标', icon }),
-        },
-      }))
-    } catch (e) { if (sessionSeq === itemDialogSessionSeqRef.current) showToast(errorMessage(e, '获取系统图标失败'), 'error') }
-    finally { if (sessionSeq === itemDialogSessionSeqRef.current) setItemIconLoading(false) }
-  }
-
-  async function fetchFormWebIcons(options?: {
-    targetOverride?: string
-    automatic?: boolean
-    delayMs?: number
-    allowAutoSelect?: boolean
-    sessionSeq?: number
-  }) {
-    const activeClient = clientRef.current
-    if (!activeClient) return
-    const automatic = Boolean(options?.automatic)
-    const target = (options?.targetOverride ?? form.target).trim()
-    const targetError = targetKindDefinition('url').validateTarget(target)
-    if (targetError) {
-      if (!automatic) showToast(targetError, 'error')
-      return
-    }
-    const sessionSeq = options?.sessionSeq ?? itemDialogSessionSeqRef.current
-    lastWebIconUrlRef.current = target
-    const session = webIconDiscovery.start(automatic)
-    if (!automatic) {
-      toast.put('icon-discovery', { kind: 'progress', message: '正在获取网页图标…' })
-    } else {
-      toast.clear('icon-discovery')
-    }
-    webIconAutoSelectRef.current = options?.allowAutoSelect ?? (!form.icon.draftIcon && !form.icon.draftDataUrl)
-    try {
-      const payload = options?.delayMs ? { url: target, delayMs: options.delayMs } : { url: target }
-      const result = await activeClient.request<WebIconDiscoveryResult>('collections.web-icons.discover', payload, {
-        signal: session.abortController.signal,
-        onProgress: (event, progressPayload) => {
-          if (event !== 'candidate') throw new Error(`未知网页图标进度事件: ${event}`)
-          if (!webIconDiscovery.isCurrent(session) || sessionSeq !== itemDialogSessionSeqRef.current) return
-          const iconCandidate = iconAppearanceCandidateFromWebIcon(progressPayload)
-          if (iconCandidate.icon?.kind === 'image') activeClient.warmIcons([iconCandidate.icon.assetId], 'high')
-          setForm(current => {
-            const candidates = upsertIconCandidate(current.icon.candidates, iconCandidate)
-            const shouldSelectCandidate = webIconAutoSelectRef.current && iconCandidate.automatic
-            if (shouldSelectCandidate) webIconAutoSelectRef.current = false
-            return {
-              ...current,
-              icon: {
-                ...current.icon,
-                draftIcon: shouldSelectCandidate ? iconCandidate.icon || null : current.icon.draftIcon,
-                draftCandidateId: shouldSelectCandidate ? iconCandidate.id : current.icon.draftCandidateId,
-                draftDataUrl: shouldSelectCandidate ? iconCandidate.dataUrl : current.icon.draftDataUrl,
-                candidates,
-              },
-            }
-          })
-          webIconDiscovery.reportCandidate(session)
-          if (!automatic) {
-            toast.put('icon-discovery', { kind: 'progress', message: `正在获取网页图标 · 已找到 ${session.found} 个` })
-          }
-        },
-      })
-      if (!webIconDiscovery.isCurrent(session) || sessionSeq !== itemDialogSessionSeqRef.current) return
-      if (!result.candidates.length) {
-        webIconDiscovery.finish(session, { status: 'empty', message: '未发现可加载的网页图标，保存后将保持默认外观。' })
-        if (!automatic) toast.put('icon-discovery', { kind: 'error', message: '未发现可用网页图标', actions: [{ label: '重试', run: () => void fetchFormWebIcons() }] })
-        return
-      }
-      const iconCandidates = result.candidates.map(iconAppearanceCandidateFromWebIcon)
-      setForm(current => {
-        const candidates = upsertIconCandidates(current.icon.candidates, iconCandidates)
-        const selectedCandidate = iconCandidates.find(candidate => candidate.id === current.icon.draftCandidateId) || (webIconAutoSelectRef.current ? iconCandidates.find(candidate => candidate.automatic) : null)
-        if (selectedCandidate && webIconAutoSelectRef.current) webIconAutoSelectRef.current = false
-        if (!selectedCandidate) return { ...current, icon: { ...current.icon, candidates } }
-        return { ...current, icon: { ...current.icon, draftIcon: selectedCandidate.icon || null, draftCandidateId: selectedCandidate.id, draftDataUrl: selectedCandidate.dataUrl, candidates } }
-      })
-      webIconDiscovery.finish(session, { status: 'found' })
-      if (!automatic) {
-        toast.put('icon-discovery', { kind: 'success', message: `已获取 ${result.candidates.length} 个网页图标` })
-      }
-    } catch (e) {
-      if (!webIconDiscovery.isCurrent(session) || sessionSeq !== itemDialogSessionSeqRef.current) return
-      if (automatic) {
-        webIconDiscovery.finish(session, { status: 'empty', message: '暂未获取到可用图标，保存后会自动重试或保持默认外观。' })
-      } else {
-        const message = errorMessage(e, '获取网页图标失败')
-        webIconDiscovery.finish(session, { status: 'error', message })
-        toast.put('icon-discovery', {
-          kind: 'error', message, actions: [{ label: '重试', run: () => void fetchFormWebIcons() }],
-        })
-      }
-    } finally {
-      if (webIconDiscovery.isCurrent(session)) {
-        webIconDiscovery.finish(session)
-        webIconAutoSelectRef.current = false
-      }
-    }
-  }
-
-  async function pickFormIconImage() {
-    if (!client || !editing) return
-    const sessionSeq = itemDialogSessionSeqRef.current
-    setItemIconLoading(true)
-    try {
-      const sourcePath = await invoke<string | null>('pick_image_path')
-      if (!sourcePath || sessionSeq !== itemDialogSessionSeqRef.current) return
-      const asset = await client.request<DesktopAsset>('collections.assets.import', { kind: 'icon', sourcePath })
-      if (sessionSeq !== itemDialogSessionSeqRef.current) return
-      client.warmIcons([asset.id], 'high')
-      const icon: DesktopIcon = { kind: 'image', assetId: asset.id }
-      setForm(current => ({
-        ...current,
-        icon: {
-          draftIcon: icon,
-          candidates: upsertIconCandidate(current.icon.candidates, { id: importedIconCandidateId(asset.id), label: '导入图片', icon }),
-        },
-      }))
-    } catch (e) { if (sessionSeq === itemDialogSessionSeqRef.current) showToast(errorMessage(e, '导入图标图片失败'), 'error') }
-    finally { if (sessionSeq === itemDialogSessionSeqRef.current) setItemIconLoading(false) }
-  }
-
-  async function saveDesktopWallpaper(wallpaper: DesktopWallpaperState | null) {
-    if (!client) return
-    setWallpaperBusy(true)
-    try {
-      const nextDoc = await client.request<CategoryWorkspaceView>('collections.desktop.wallpaper.save', requestParams({ wallpaper }))
-      applyWorkspace(nextDoc)
-      updateWallpaperDeckCategory(nextDoc)
-    }
-    catch (e) { showToast(errorMessage(e, '保存壁纸失败'), 'error') }
-    finally { setWallpaperBusy(false) }
-  }
-
-  async function selectDesktopWallpaperPreset(presetId: string) {
-    if (!doc.desktop.wallpaper || doc.desktop.wallpaper.activeId === presetId) return
-    await saveDesktopWallpaper({ ...doc.desktop.wallpaper, activeId: presetId })
-  }
-
-  async function removeDesktopWallpaperPreset(presetId: string) {
-    const wallpaper = doc.desktop.wallpaper
-    if (!wallpaper) return
-    const presets = wallpaper.presets.filter(preset => preset.id !== presetId)
-    const activeId = wallpaper.activeId === presetId ? presets[0]?.id || '' : wallpaper.activeId
-    await saveDesktopWallpaper(presets.length ? { activeId, presets } : null)
-  }
-
-  async function saveDesktopWallpaperPresetView(presetId: string, view: DesktopWallpaperView) {
-    const wallpaper = doc.desktop.wallpaper
-    if (!wallpaper) return
-    await saveDesktopWallpaper(upsertDesktopWallpaperPresetView(wallpaper, presetId, view))
-  }
-
-  async function saveDesktopIconLayout(iconLayout: DesktopIconLayout) {
-    if (!client) return
-    const saveSeq = ++iconLayoutSaveSeqRef.current
-    try {
-      const nextDoc = await client.request<CategoryWorkspaceView>('collections.desktop.icon-layout.save', requestParams({ iconLayout: normalizeDesktopIconLayout(iconLayout) }))
-      if (saveSeq !== iconLayoutSaveSeqRef.current) return
-      applyWorkspace(nextDoc)
-      setIconLayoutDraft(nextDoc.desktop.iconLayout)
-    }
-    catch (e) {
-      if (saveSeq === iconLayoutSaveSeqRef.current) {
-        setIconLayoutDraft(null)
-        showToast(errorMessage(e, '保存图标布局失败'), 'error')
-      }
-    }
-  }
-
-  async function saveCategoryOrder(categoryOrder: CollectionCategoryId[]) {
-    if (!client) return
-    setCategoryOrderSaving(true)
-    try {
-      const nextDoc = await client.request<CategoryWorkspaceView>('collections.category-order.save', requestParams({ categoryOrder }))
-      applyWorkspace(nextDoc)
-      setWallpaperDeck(current => current ? { ...current, schemaVersion: nextDoc.schemaVersion, dataVersion: nextDoc.dataVersion, categories: reorderWallpaperDeckCategories(current.categories, nextDoc.categoryOrder) } : wallpaperDeckFromWorkspace(nextDoc))
-    }
-    catch (e) { showToast(errorMessage(e, '保存分类顺序失败'), 'error') }
-    finally { setCategoryOrderSaving(false) }
-  }
-
-  async function openImportDialog() {
-    if (!client) return
-    const loadSeq = ++importLoadSeqRef.current
-    setImportCandidates([])
-    setImportSelection({})
-    setImportLoading(true)
-    setImportDialogOpen(true)
-    try {
-      const candidates = await client.request<ImportItemCandidate[]>('collections.items.import-candidates')
-      if (loadSeq !== importLoadSeqRef.current) return
-      setImportCandidates(candidates)
-    } catch (e) {
-      if (loadSeq === importLoadSeqRef.current) {
-        setImportDialogOpen(false)
-        showToast(errorMessage(e, '加载可选图标失败'), 'error')
-      }
-    } finally {
-      if (loadSeq === importLoadSeqRef.current) setImportLoading(false)
-    }
-  }
-
-  async function importSelectedItems() {
-    if (!client) return
-    const items = importCandidates
-      .filter(candidate => importSelection[importSelectionKey(candidate.categoryId, candidate.item.id)])
-      .map(candidate => ({ categoryId: candidate.categoryId, itemId: candidate.item.id }))
-    if (!items.length) return
-    setImportSubmitting(true)
-    try {
-      applyWorkspace(await client.request<CategoryWorkspaceView>('collections.items.import', requestParams({ groupId, items })))
-      setImportDialogOpen(false)
-    } catch (e) { showToast(errorMessage(e, '导入图标失败'), 'error') }
-    finally { setImportSubmitting(false) }
-  }
-
-  async function pickWallpaperImage() {
-    if (!client) return
-    setWallpaperBusy(true)
-    try {
-      const sourcePath = await invoke<string | null>('pick_image_path')
-      if (!sourcePath) return
-      const asset = await client.request<DesktopAsset>('collections.assets.import', { kind: 'wallpaper', sourcePath })
-      const preset = createDesktopWallpaperPreset({ id: createID(), name: deriveNameFromTarget(sourcePath), assetId: asset.id })
-      const presets = [...(doc.desktop.wallpaper?.presets || []), preset]
-      const nextDoc = await client.request<CategoryWorkspaceView>('collections.desktop.wallpaper.save', requestParams({ wallpaper: { activeId: preset.id, presets } }))
-      applyWorkspace(nextDoc)
-      updateWallpaperDeckCategory(nextDoc)
-    } catch (e) { showToast(errorMessage(e, '导入壁纸失败'), 'error') }
-    finally { setWallpaperBusy(false) }
-  }
-
-  async function pickDataDir() {
-    setLifecycleBusy(true); setError(null)
-    try { const next = await invoke<DataDirStatus | null>('pick_data_dir'); if (next) setStatus(next); await connect() }
-    catch (e) { setPhase('failed'); setError(errorMessage(e, '切换数据目录失败')); await refreshStatus() }
-    finally { setLifecycleBusy(false) }
-  }
-
-  async function pickItemTarget() {
-    const pickCommand = editingTargetKind.pickCommand
-    if (!pickCommand) return
-    try {
-      const target = await invoke<string | null>(pickCommand)
-      if (target) setForm(current => ({ ...current, target, name: current.name || deriveNameFromTarget(target) }))
-    } catch (e) { showToast(errorMessage(e, editingTargetKind.pickError), 'error') }
+    if (menu.kind === 'container-blank') itemEditor.openAddInContainer(menu.container)
+    else itemEditor.openAdd()
   }
 
   const allDesktopEntries = React.useMemo(() => buildDesktopGridEntries(doc, groupId), [doc, groupId])
@@ -1723,13 +601,13 @@ export function App() {
     () => new Set(doc.items.filter(item => item.groupId === groupId).map(item => importTargetSignature(item.target.kind, itemTargetValue(item)))),
     [doc.items, groupId],
   )
-  const visibleIconLayout = iconLayoutDraft || doc.desktop.iconLayout
-  const externalDesktopDragPreview = containerExtractDrag?.mode === 'desktop' ? containerExtractDrag.desktopDrag : null
-  const containerSoftClosed = isContainerSoftClosedForExtractDrag(containerExtractDrag, containerView)
-  const dropContainerHiddenItemId = extractedItemIdForContainerView(containerExtractDrag, containerDropView)
+  const visibleIconLayout = mutations.iconLayoutDraft || doc.desktop.iconLayout
+  const externalDesktopDragPreview = drag.containerExtractDrag?.mode === 'desktop' ? drag.containerExtractDrag.desktopDrag : null
+  const containerSoftClosed = isContainerSoftClosedForExtractDrag(drag.containerExtractDrag, containerView)
+  const dropContainerHiddenItemId = extractedItemIdForContainerView(drag.containerExtractDrag, containerDropView)
   const selectedGroup = doc.groups.find(group => group.id === groupId)
-  const shortcutNavEnabled = phase === 'ready' && categorySynced && !metadataIntent && !importDialogOpen && !groupEditorOpen && !confirm && !settingsOpen && !editing && !containerEditorOpen
-  const gridNavEnabled = shortcutNavEnabled && !contextMenu && !desktopDrag && !containerExtractDrag && !containerDropView
+  const shortcutNavEnabled = phase === 'ready' && categorySynced && !metadataIntent && !mutations.importDialogOpen && !mutations.groupEditorOpen && !mutations.confirm && !settingsOpen && !itemEditor.editing && !mutations.containerEditorOpen
+  const gridNavEnabled = shortcutNavEnabled && !contextMenu && !drag.desktopDrag && !drag.containerExtractDrag && !containerDropView
   const keyboardNavScopeKey = containerView
     ? `container:${activeCategoryId}:${groupId}:${containerView.id}`
     : `desktop:${activeCategoryId}:${groupId}:${search}`
@@ -1759,18 +637,18 @@ export function App() {
       origin: keyboardNavOrigin,
       allowEscapeClear: !containerView,
       getNodes: () => (containerView
-        ? latestContainerGridApi(containerView.id)?.getNavNodes() || []
-        : desktopGridApiRef.current?.getNavNodes() || []),
+        ? drag.latestContainerGridApi(containerView.id)?.getNavNodes() || []
+        : drag.desktopGridApiRef.current?.getNavNodes() || []),
       onSelect: key => {
         setKeyboardSelection({ scopeKey: keyboardNavScopeKey, entryKey: key })
-        if (containerView) latestContainerGridApi(containerView.id)?.scrollItemIntoView(key)
-        else desktopGridApiRef.current?.scrollEntryIntoView(key)
+        if (containerView) drag.latestContainerGridApi(containerView.id)?.scrollItemIntoView(key)
+        else drag.desktopGridApiRef.current?.scrollEntryIntoView(key)
       },
       onActivate: key => {
         setKeyboardSelection(null)
         if (containerView) {
           const item = doc.items.find(current => current.containerId === containerView.id && current.id === key)
-          if (item) void openItem(item)
+          if (item) void mutations.openItem(item)
           return
         }
         const entry = filteredEntries.find(current => desktopEntryKey(current.kind, current.id) === key)
@@ -1796,789 +674,238 @@ export function App() {
     >
       <DesktopWallpaper activeCategoryId={activeCategoryId} assetUrl={client?.assetUrl} deck={wallpaperDeck} />
       <Box sx={{ position: 'relative', zIndex: 1, minHeight: 0, height: '100%', display: 'flex', flexDirection: 'column' }}>
-      <TopBar
-        activeCategory={activeCategory}
-        activeCategoryId={activeCategoryId}
-        categorySynced={categorySynced}
-        categories={orderedViewCategoryDefinitions(doc.categoryOrder)}
-        doc={doc}
-        groupId={groupId}
-        launchInfo={launchInfo}
-        phase={phase}
-        search={search}
-        selectedGroup={selectedGroup}
-        onCategoryChange={selectCategory}
-        onAdd={openAdd}
-        onAddContainer={openAddContainer}
-        onOpenImportDialog={() => void openImportDialog()}
-        onMetadata={() => setMetadataIntent({ categoryId: activeCategoryId })}
-        onGroupChange={selectGroup}
-        onOpenGroupEditor={() => openGroupEditor(selectedGroup)}
-        onOpenSettings={() => setSettingsOpen(true)}
-        onSearchChange={value => { setKeyboardSelection(null); setSearch(value) }}
-      />
+        <TopBar
+          activeCategory={activeCategory}
+          activeCategoryId={activeCategoryId}
+          categorySynced={categorySynced}
+          categories={orderedViewCategoryDefinitions(doc.categoryOrder)}
+          doc={doc}
+          groupId={groupId}
+          launchInfo={launchInfo}
+          phase={phase}
+          search={search}
+          selectedGroup={selectedGroup}
+          onCategoryChange={selectCategory}
+          onAdd={itemEditor.openAdd}
+          onAddContainer={mutations.openAddContainer}
+          onOpenImportDialog={() => void mutations.openImportDialog()}
+          onMetadata={() => setMetadataIntent({ categoryId: activeCategoryId })}
+          onGroupChange={selectGroup}
+          onOpenGroupEditor={() => mutations.openGroupEditor(selectedGroup)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onSearchChange={value => { setKeyboardSelection(null); setSearch(value) }}
+          onStartDragging={() => void appWindow?.startDragging()}
+          onMinimize={() => void appWindow?.minimize()}
+          onToggleMaximize={() => void appWindow?.toggleMaximize()}
+          onHideToTray={() => { if (isTauriRuntime()) void invoke('hide_to_tray') }}
+        />
 
-      <AppFeedback
-        paused={!!desktopDrag || !!containerExtractDrag}
-        error={error}
-        phase={phase}
-        onDismiss={() => setError(null)}
-        onPickDataDir={pickDataDir}
-        onRestart={() => void connect({ restartBackend: true })}
-      />
+        <AppFeedback
+          paused={!!drag.desktopDrag || !!drag.containerExtractDrag}
+          error={error}
+          phase={phase}
+          onDismiss={() => setError(null)}
+          onPickDataDir={() => void pickDataDir()}
+          onRestart={() => void connect({ restartBackend: true })}
+        />
 
-      {client && phase === 'ready' && <MetadataPanel client={client} intent={metadataIntent} onIntent={setMetadataIntent} />}
-      <FolderGridCanvas
-        category={activeCategory}
-        workspace={doc}
-        allEntries={allDesktopEntries}
-        assetUrl={resolveIconAssetUrl}
-        iconLayout={visibleIconLayout}
-        entries={filteredEntries}
-        externalDragPreview={externalDesktopDragPreview}
-        externalDragState={desktopDrag}
-        keyboardSelectedKey={containerView ? null : activeKeyboardEntryKey}
-        openContainer={activeDropContainer()}
-        phase={phase}
-        search={search}
-        onAdd={openAdd}
-        onOpen={openDesktopEntry}
-        onContextMenu={setContextMenu}
-        onLayoutCommit={patches => void saveDesktopLayouts(patches)}
-        onDragCancel={handleDesktopDragCancel}
-        onDragEnd={handleDesktopDragEnd}
-        onDragMove={handleDesktopDragMove}
-        onDragStart={handleDesktopDragStart}
-        onReady={handleDesktopGridReady}
-      />
+        {client && phase === 'ready' && <MetadataPanel client={client} intent={metadataIntent} onIntent={setMetadataIntent} />}
+        <FolderGridCanvas
+          category={activeCategory}
+          workspace={doc}
+          allEntries={allDesktopEntries}
+          assetUrl={resolveIconAssetUrl}
+          iconLayout={visibleIconLayout}
+          entries={filteredEntries}
+          externalDragPreview={externalDesktopDragPreview}
+          externalDragState={drag.desktopDrag}
+          keyboardSelectedKey={containerView ? null : activeKeyboardEntryKey}
+          openContainer={drag.activeDropContainer()}
+          phase={phase}
+          search={search}
+          onAdd={itemEditor.openAdd}
+          onOpen={openDesktopEntry}
+          onContextMenu={setContextMenu}
+          onLayoutCommit={patches => void mutations.saveDesktopLayouts(patches)}
+          onDragCancel={drag.handleDesktopDragCancel}
+          onDragEnd={drag.handleDesktopDragEnd}
+          onDragMove={drag.handleDesktopDragMove}
+          onDragStart={drag.handleDesktopDragStart}
+          onReady={drag.handleDesktopGridReady}
+        />
 
-      <DesktopDragHint containerExtractDrag={containerExtractDrag} drag={desktopDrag} />
+        <DesktopDragHint containerExtractDrag={drag.containerExtractDrag} drag={drag.desktopDrag} />
 
-      <CollectionContextMenu
-        onMetadata={setMetadataIntent}
-        canCreateContainer={Boolean(selectedGroup)}
-        canEdit={phase === 'ready' && categorySynced}
-        menu={contextMenu}
-        groups={doc.groups}
-        doc={doc}
-        onClose={closeContextMenu}
-        onCreateContainer={openAddContainer}
-        onCreateGroup={() => openGroupEditor()}
-        onCreateItem={createItemFromContextMenu}
-        onOpen={openDesktopEntry}
-        onEdit={openEdit}
-        onEditContainer={openEditContainer}
-        onMoveToContainer={(item, containerId) => void saveItemContainer([item.id], containerId)}
-        onCopyToGroup={(item, targetGroupId) => void copyItemToGroup(item, targetGroupId)}
-        onMoveToGroup={(item, targetGroupId) => void moveItemToGroup(item, targetGroupId)}
-        onOpenItem={item => void openItem(item)}
-        onRemoveFromContainer={item => void saveItemContainer([item.id], '')}
-        onDelete={entry => setConfirm({ kind: entry.kind, id: entry.id, label: entry.name })}
-      />
+        <CollectionContextMenu
+          onMetadata={setMetadataIntent}
+          canCreateContainer={Boolean(selectedGroup)}
+          canEdit={phase === 'ready' && categorySynced}
+          menu={contextMenu}
+          groups={doc.groups}
+          doc={doc}
+          onClose={closeContextMenu}
+          onCreateContainer={mutations.openAddContainer}
+          onCreateGroup={() => mutations.openGroupEditor()}
+          onCreateItem={createItemFromContextMenu}
+          onOpen={openDesktopEntry}
+          onEdit={itemEditor.openEdit}
+          onEditContainer={mutations.openEditContainer}
+          onMoveToContainer={(item, containerId) => void mutations.saveItemContainer([item.id], containerId)}
+          onCopyToGroup={(item, targetGroupId) => void mutations.copyItemToGroup(item, targetGroupId)}
+          onMoveToGroup={(item, targetGroupId) => void mutations.moveItemToGroup(item, targetGroupId)}
+          onOpenItem={item => void mutations.openItem(item)}
+          onRemoveFromContainer={item => void mutations.saveItemContainer([item.id], '')}
+          onDelete={entry => mutations.setConfirm({ kind: entry.kind, id: entry.id, label: entry.name })}
+        />
 
-      <ItemDialog
-        category={activeCategory}
-        doc={doc}
-        editing={editing}
-        form={form}
-        iconLoading={itemIconLoading}
-        saving={itemSaving}
-        webIconDiscovery={webIconDiscovery.progress}
-        assetUrl={resolveIconAssetUrl}
-        onChange={updateItemForm}
-        onChangeIconDraft={updateFormIconDraft}
-        onClose={closeItemDialog}
-        onFetchSystemIcon={() => void fetchFormSystemIcon()}
-        onFetchWebIcons={() => void fetchFormWebIcons({ automatic: false, delayMs: 0 })}
-        onPasteIconImage={() => void pasteFormIconImage()}
-        onPickIconImage={() => void pickFormIconImage()}
-        onPickTarget={() => void pickItemTarget()}
-        onResetIcon={() => updateFormIconDraft(null)}
-        onSave={() => void saveItem()}
-        onSelectIconCandidate={selectFormIconCandidate}
-        onTargetBlur={handleItemTargetBlur}
-      />
+        <ItemDialog
+          category={activeCategory}
+          doc={doc}
+          editing={itemEditor.editing}
+          form={itemEditor.form}
+          iconLoading={itemEditor.itemIconLoading}
+          saving={itemEditor.itemSaving}
+          webIconDiscovery={itemEditor.webIconDiscovery.progress}
+          assetUrl={resolveIconAssetUrl}
+          onChange={itemEditor.updateItemForm}
+          onChangeIconDraft={itemEditor.updateFormIconDraft}
+          onClose={itemEditor.closeItemDialog}
+          onFetchSystemIcon={() => void itemEditor.fetchFormSystemIcon()}
+          onFetchWebIcons={() => void itemEditor.fetchFormWebIcons({ automatic: false, delayMs: 0 })}
+          onPasteIconImage={() => void itemEditor.pasteFormIconImage()}
+          onPickIconImage={() => void itemEditor.pickFormIconImage()}
+          onPickTarget={() => void itemEditor.pickItemTarget()}
+          onResetIcon={() => itemEditor.updateFormIconDraft(null)}
+          onSave={() => void itemEditor.saveItem()}
+          onSelectIconCandidate={itemEditor.selectFormIconCandidate}
+          onTargetBlur={itemEditor.handleItemTargetBlur}
+        />
 
-      <GroupDialog
-        saving={groupSaving}
-        doc={doc}
-        editableGroups={doc.groups}
-        open={groupEditorOpen}
-        form={groupForm}
-        onChange={setGroupForm}
-        onClose={() => setGroupEditorOpen(false)}
-        onDelete={group => setConfirm({ kind: 'group', id: group.id, label: group.name })}
-        onMoveGroup={groupOrder => void saveGroupOrder(groupOrder)}
-        onNew={() => setGroupForm(EMPTY_GROUP_FORM)}
-        onSave={() => void saveGroup()}
-      />
+        <GroupDialog
+          saving={mutations.groupSaving}
+          doc={doc}
+          editableGroups={doc.groups}
+          open={mutations.groupEditorOpen}
+          form={mutations.groupForm}
+          onChange={mutations.setGroupForm}
+          onClose={() => mutations.setGroupEditorOpen(false)}
+          onDelete={group => mutations.setConfirm({ kind: 'group', id: group.id, label: group.name })}
+          onMoveGroup={groupOrder => void mutations.saveGroupOrder(groupOrder)}
+          onNew={() => mutations.setGroupForm(EMPTY_GROUP_FORM)}
+          onSave={() => void mutations.saveGroup()}
+        />
 
-      <SettingsDialog
-        client={client}
-        categoryOrderSaving={categoryOrderSaving}
-        lifecycleBusy={lifecycleBusy}
-        wallpaperBusy={wallpaperBusy}
-        doc={doc}
-        open={settingsOpen}
-        status={status}
-        iconLayout={visibleIconLayout}
-        keyboardNavOrigin={keyboardNavOrigin}
-        assetUrl={client?.assetUrl}
-        onClearWallpaper={() => void saveDesktopWallpaper(null)}
-        onClose={closeSettings}
-        onPickDataDir={pickDataDir}
-        onPickWallpaper={() => void pickWallpaperImage()}
-        onPreviewIconLayout={layout => setIconLayoutDraft(normalizeDesktopIconLayout(layout))}
-        onRemoveWallpaperPreset={id => void removeDesktopWallpaperPreset(id)}
-        onRestart={() => void connect({ restartBackend: true })}
-        onSaveCategoryOrder={categoryOrder => void saveCategoryOrder(categoryOrder)}
-        onSaveIconLayout={layout => void saveDesktopIconLayout(layout)}
-        onSaveKeyboardNavOrigin={origin => void saveKeyboardNavOrigin(origin)}
-        onSaveWallpaperPresetView={(id, view) => void saveDesktopWallpaperPresetView(id, view)}
-        onSelectWallpaperPreset={id => void selectDesktopWallpaperPreset(id)}
-      />
+        <SettingsDialog
+          client={client}
+          categoryOrderSaving={mutations.categoryOrderSaving}
+          lifecycleBusy={lifecycleBusy}
+          wallpaperBusy={mutations.wallpaperBusy}
+          doc={doc}
+          open={settingsOpen}
+          status={status}
+          iconLayout={visibleIconLayout}
+          keyboardNavOrigin={keyboardNavOrigin}
+          assetUrl={client?.assetUrl}
+          onClearWallpaper={() => void mutations.saveDesktopWallpaper(null)}
+          onClose={closeSettings}
+          onPickDataDir={() => void pickDataDir()}
+          onPickWallpaper={() => void mutations.pickWallpaperImage()}
+          onPreviewIconLayout={layout => mutations.setIconLayoutDraft(normalizeDesktopIconLayout(layout))}
+          onRemoveWallpaperPreset={id => void mutations.removeDesktopWallpaperPreset(id)}
+          onRestart={() => void connect({ restartBackend: true })}
+          onSaveCategoryOrder={categoryOrder => void mutations.saveCategoryOrder(categoryOrder)}
+          onSaveIconLayout={layout => void mutations.saveDesktopIconLayout(layout)}
+          onSaveKeyboardNavOrigin={origin => void saveKeyboardNavOrigin(origin)}
+          onSaveWallpaperPresetView={(id, view) => void mutations.saveDesktopWallpaperPresetView(id, view)}
+          onSelectWallpaperPreset={id => void mutations.selectDesktopWallpaperPreset(id)}
+        />
 
-      <ContainerDialog
-        saving={containerSaving}
-        open={containerEditorOpen}
-        form={containerForm}
-        editing={editingContainer}
-        onChange={setContainerForm}
-        onClose={() => { setContainerEditorOpen(false); setEditingContainer(null) }}
-        onSave={() => void saveContainer()}
-      />
+        <ContainerDialog
+          saving={mutations.containerSaving}
+          open={mutations.containerEditorOpen}
+          form={mutations.containerForm}
+          editing={mutations.editingContainer}
+          onChange={mutations.setContainerForm}
+          onClose={() => { mutations.setContainerEditorOpen(false); mutations.setEditingContainer(null) }}
+          onSave={() => void mutations.saveContainer()}
+        />
 
-      <ImportItemsDialog
-        groupName={selectedGroup?.name ?? ''}
-        loading={importLoading}
-        submitting={importSubmitting}
-        candidates={importCandidates}
-        existingTargetSignatures={existingGroupTargetSignatures}
-        open={importDialogOpen}
-        selection={importSelection}
-        onChange={setImportSelection}
-        onClose={() => { importLoadSeqRef.current += 1; setImportLoading(false); setImportDialogOpen(false) }}
-        onImport={() => void importSelectedItems()}
-      />
+        <ImportItemsDialog
+          groupName={selectedGroup?.name ?? ''}
+          loading={mutations.importLoading}
+          submitting={mutations.importSubmitting}
+          candidates={mutations.importCandidates}
+          existingTargetSignatures={existingGroupTargetSignatures}
+          open={mutations.importDialogOpen}
+          selection={mutations.importSelection}
+          onChange={mutations.setImportSelection}
+          onClose={mutations.closeImportDialog}
+          onImport={() => void mutations.importSelectedItems()}
+        />
 
-      <ContainerOverlay
-        assetUrl={resolveIconAssetUrl}
-        closeDisabled={Boolean(containerExtractDrag)}
-        container={containerView}
-        dropTargetActive={isContainerDropTargetActive(desktopDrag, containerView)}
-        doc={doc}
-        keyboardSelectedItemId={containerView ? activeKeyboardEntryKey : null}
-        onClose={() => { setKeyboardSelection(null); setContainerView(null) }}
-        onDismissContextMenu={closeContextMenu}
-        onGridReady={handleContainerGridReady}
-        onItemDragCancel={handleContainerItemDragCancel}
-        onItemDragEnd={handleContainerItemDragEnd}
-        onItemDragMove={handleContainerItemDragMove}
-        onItemDragStart={handleContainerItemDragStart}
-        onLayoutCommit={patches => containerView ? void placeContainerItems(containerView.id, null, patches) : undefined}
-        onBlankContextMenu={(container, x, y) => openContainerBlankContextMenu(container, x, y)}
-        onContextMenu={(item, x, y) => openContainerItemContextMenu(containerView, item, x, y)}
-        onOpenItem={item => void openItem(item)}
-        onRemoveItem={item => void saveItemContainer([item.id], '')}
-        onRename={(container, name) => renameContainer(container, name)}
-        softClosed={containerSoftClosed}
-      />
+        <ContainerOverlay
+          assetUrl={resolveIconAssetUrl}
+          closeDisabled={Boolean(drag.containerExtractDrag)}
+          container={containerView}
+          dropTargetActive={isContainerDropTargetActive(drag.desktopDrag, containerView)}
+          doc={doc}
+          keyboardSelectedItemId={containerView ? activeKeyboardEntryKey : null}
+          onClose={() => { setKeyboardSelection(null); setContainerView(null) }}
+          onDismissContextMenu={closeContextMenu}
+          onGridReady={drag.handleContainerGridReady}
+          onItemDragCancel={drag.handleContainerItemDragCancel}
+          onItemDragEnd={drag.handleContainerItemDragEnd}
+          onItemDragMove={drag.handleContainerItemDragMove}
+          onItemDragStart={drag.handleContainerItemDragStart}
+          onLayoutCommit={patches => containerView ? void mutations.placeContainerItems(containerView.id, null, patches) : undefined}
+          onBlankContextMenu={(container, x, y) => openContainerBlankContextMenu(container, x, y)}
+          onContextMenu={(item, x, y) => openContainerItemContextMenu(containerView, item, x, y)}
+          onOpenItem={item => void mutations.openItem(item)}
+          onRemoveItem={item => void mutations.saveItemContainer([item.id], '')}
+          onRename={(container, name) => mutations.renameContainer(container, name)}
+          softClosed={containerSoftClosed}
+        />
 
-      <ContainerOverlay
-        assetUrl={resolveIconAssetUrl}
-        closeDisabled={Boolean(containerExtractDrag)}
-        container={containerDropView}
-        dropTargetActive={isContainerDropTargetActive(desktopDrag, containerDropView)}
-        doc={doc}
-        hiddenItemId={dropContainerHiddenItemId}
-        onClose={() => setContainerDropViewState(null)}
-        onDismissContextMenu={closeContextMenu}
-        onGridReady={handleContainerGridReady}
-        onItemDragCancel={undefined}
-        onItemDragEnd={undefined}
-        onItemDragMove={undefined}
-        onItemDragStart={undefined}
-        onLayoutCommit={patches => containerDropView ? void placeContainerItems(containerDropView.id, null, patches) : undefined}
-        onBlankContextMenu={(container, x, y) => openContainerBlankContextMenu(container, x, y)}
-        onContextMenu={(item, x, y) => openContainerItemContextMenu(containerDropView, item, x, y)}
-        onOpenItem={item => void openItem(item)}
-        onRemoveItem={item => void saveItemContainer([item.id], '')}
-        onRename={(container, name) => renameContainer(container, name)}
-        softClosed={false}
-      />
+        <ContainerOverlay
+          assetUrl={resolveIconAssetUrl}
+          closeDisabled={Boolean(drag.containerExtractDrag)}
+          container={containerDropView}
+          dropTargetActive={isContainerDropTargetActive(drag.desktopDrag, containerDropView)}
+          doc={doc}
+          hiddenItemId={dropContainerHiddenItemId}
+          onClose={() => setContainerDropViewState(null)}
+          onDismissContextMenu={closeContextMenu}
+          onGridReady={drag.handleContainerGridReady}
+          onItemDragCancel={undefined}
+          onItemDragEnd={undefined}
+          onItemDragMove={undefined}
+          onItemDragStart={undefined}
+          onLayoutCommit={patches => containerDropView ? void mutations.placeContainerItems(containerDropView.id, null, patches) : undefined}
+          onBlankContextMenu={(container, x, y) => openContainerBlankContextMenu(container, x, y)}
+          onContextMenu={(item, x, y) => openContainerItemContextMenu(containerDropView, item, x, y)}
+          onOpenItem={item => void mutations.openItem(item)}
+          onRemoveItem={item => void mutations.saveItemContainer([item.id], '')}
+          onRename={(container, name) => mutations.renameContainer(container, name)}
+          softClosed={false}
+        />
 
-      <ConfirmDialog
-        submitting={confirmSubmitting}
-        category={activeCategory}
-        confirm={confirm}
-        doc={doc}
-        onClose={() => setConfirm(null)}
-        onConfirm={() => {
-          if (!confirm) return
-          const item = doc.items.find(current => current.id === confirm.id)
-          const container = doc.containers.find(current => current.id === confirm.id)
-          if (confirm.kind === 'group') void removeGroup({ id: confirm.id, name: confirm.label })
-          else if (confirm.kind === 'container' && container) void removeContainer(container)
-          else if (confirm.kind === 'item' && item) void removeItem(item)
-          else setConfirm(null)
-        }}
-      />
+        <ConfirmDialog
+          submitting={mutations.confirmSubmitting}
+          category={activeCategory}
+          confirm={mutations.confirm}
+          doc={doc}
+          onClose={() => mutations.setConfirm(null)}
+          onConfirm={() => {
+            if (!mutations.confirm) return
+            const item = doc.items.find(current => current.id === mutations.confirm?.id)
+            const container = doc.containers.find(current => current.id === mutations.confirm?.id)
+            if (mutations.confirm.kind === 'group') void mutations.removeGroup({ id: mutations.confirm.id, name: mutations.confirm.label })
+            else if (mutations.confirm.kind === 'container' && container) void mutations.removeContainer(container)
+            else if (mutations.confirm.kind === 'item' && item) void mutations.removeItem(item)
+            else mutations.setConfirm(null)
+          }}
+        />
       </Box>
     </Box>
-  )
-}
-
-function TopBar(props: {
-  activeCategory: CategoryDefinition
-  activeCategoryId: CollectionCategoryId
-  categorySynced: boolean
-  categories: CategoryDefinition[]
-  doc: CategoryWorkspaceView
-  groupId: string
-  launchInfo: FwLaunchInfo
-  phase: Phase
-  search: string
-  selectedGroup: CollectionGroup | undefined
-  onCategoryChange(categoryId: CollectionCategoryId): void
-  onAdd(): void
-  onAddContainer(): void
-  onGroupChange(groupId: string): void
-  onOpenGroupEditor(): void
-  onOpenImportDialog(): void
-  onMetadata(): void
-  onOpenSettings(): void
-  onSearchChange(search: string): void
-}) {
-  const statusColor = props.phase === 'failed' ? 'error' : 'warning'
-  const statusText = props.phase === 'data-error' ? '数据异常' : '需处理'
-  const canEdit = props.phase === 'ready'
-  const workspaceReady = canEdit && props.categorySynced
-  const groupActionLabel = props.selectedGroup ? '编辑分组' : '新分组'
-
-  return (
-    <Paper
-      square
-      elevation={0}
-      onPointerDown={event => { if (event.button === 0 && !isInteractiveTarget(event.target)) void appWindow?.startDragging() }}
-      sx={{
-        minHeight: 56,
-        px: { xs: 1.25, sm: 1.5 },
-        display: 'grid',
-        gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) auto minmax(0, 1fr)' },
-        alignItems: 'center',
-        columnGap: 1.25,
-        rowGap: 1,
-        bgcolor: 'transparent',
-        backdropFilter: 'none',
-        WebkitBackdropFilter: 'none',
-        borderBottom: '1px solid transparent',
-        boxShadow: 'none',
-        userSelect: 'none',
-        flexShrink: 0,
-        py: { xs: 1, md: 0.75 },
-      }}
-    >
-      <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0, flexWrap: 'wrap', rowGap: 1 }}>
-        <GroupFilterSelect doc={props.doc} groupId={props.groupId} disabled={!workspaceReady || !props.doc.groups.length} onGroupChange={props.onGroupChange} />
-        <ToggleButtonGroup
-          exclusive
-          size="small"
-          disabled={!canEdit}
-          value={props.activeCategoryId}
-          onChange={(_, value: CollectionCategoryId | null) => { if (value) props.onCategoryChange(value) }}
-          aria-label="收藏类别"
-          sx={{
-            bgcolor: 'rgba(255,255,255,0.64)',
-            borderRadius: 3,
-            p: 0.35,
-            '& .MuiToggleButton-root': { border: 0, borderRadius: 2.5, px: 1.35, fontWeight: 900 },
-          }}
-        >
-          {props.categories.map(category => {
-            const CategoryIcon = category.icon
-            return <ToggleButton key={category.id} value={category.id} aria-label={category.label}><CategoryIcon fontSize="small" sx={{ mr: 0.6 }} />{category.label}</ToggleButton>
-          })}
-        </ToggleButtonGroup>
-        {props.phase === 'failed' || props.phase === 'data-error' ? <Chip color={statusColor} size="small" label={statusText} onClick={props.onOpenSettings} /> : null}
-      </Stack>
-
-      <TextField
-        value={props.search}
-        onChange={event => props.onSearchChange(event.target.value)}
-        placeholder="按名称或路径搜索"
-        size="small"
-        sx={{ width: { xs: '100%', md: 200 }, justifySelf: { xs: 'stretch', md: 'center' } }}
-        InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }}
-      />
-
-      <Stack direction="row" spacing={1} alignItems="center" sx={{ justifySelf: { xs: 'stretch', md: 'end' }, flexWrap: 'wrap', rowGap: 1 }}>
-        <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={props.onAdd} disabled={!workspaceReady}>新增</Button>
-        {props.activeCategory.supportsImportFromOtherCategories ? <Button variant="outlined" startIcon={<AppsRoundedIcon />} onClick={props.onOpenImportDialog} disabled={!workspaceReady || !props.selectedGroup}>选择图标</Button> : null}
-        <Button variant="text" startIcon={<Inventory2RoundedIcon />} onClick={props.onAddContainer} disabled={!workspaceReady || !props.selectedGroup}>收纳夹</Button>
-        <Button
-          variant="text"
-          startIcon={props.selectedGroup ? <EditRoundedIcon /> : <CreateNewFolderRoundedIcon />}
-          onClick={props.onOpenGroupEditor}
-          disabled={!workspaceReady}
-          sx={{ minWidth: 108 }}
-        >
-          {groupActionLabel}
-        </Button>
-        {props.activeCategory.supportsWebMetadataBatch ? <Button variant="text" onClick={props.onMetadata} disabled={!workspaceReady}>补全网页信息</Button> : null}
-        <Button variant="text" startIcon={<SettingsRoundedIcon />} onClick={props.onOpenSettings}>设置</Button>
-        <WindowControlsDock standalone={props.launchInfo.standalone} />
-      </Stack>
-    </Paper>
-  )
-}
-
-function WindowControlsDock(props: { standalone: boolean }) {
-  if (!props.standalone) return null
-  return (
-    <Box sx={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', flex: '0 0 auto' }}>
-      <WindowControls />
-    </Box>
-  )
-}
-
-function GroupFilterSelect(props: { disabled?: boolean; doc: CategoryWorkspaceView; groupId: string; onGroupChange(groupId: string): void }) {
-  const [open, setOpen] = React.useState(false)
-  return (
-    <FormControl variant="filled" size="small" disabled={props.disabled} sx={{ width: { xs: 'calc(50% - 6px)', sm: 180 }, minWidth: 148 }}>
-      <InputLabel id="folders-group-filter-label">分组</InputLabel>
-      <Select
-        variant="filled"
-        labelId="folders-group-filter-label"
-        value={props.groupId}
-        label="分组"
-        open={open}
-        onClose={() => setOpen(false)}
-        onOpen={() => setOpen(true)}
-        onMouseDown={event => {
-          if (!open) return
-          event.preventDefault()
-          setOpen(false)
-        }}
-        onChange={(event: SelectChangeEvent) => {
-          props.onGroupChange(event.target.value)
-          setOpen(false)
-        }}
-      >
-        {props.doc.groups.length ? props.doc.groups.map(group => <MenuItem key={group.id} value={group.id}>{group.name}</MenuItem>) : <MenuItem value="" disabled>暂无分组</MenuItem>}
-      </Select>
-    </FormControl>
-  )
-}
-
-function WindowControls() {
-  return (
-    <Stack direction="row" spacing={0.5} data-window-control>
-      <Tooltip title="最小化"><IconButton aria-label="最小化" onClick={() => appWindow?.minimize()}><HorizontalRuleRoundedIcon fontSize="small" /></IconButton></Tooltip>
-      <Tooltip title="最大化或还原"><IconButton aria-label="最大化或还原" onClick={() => appWindow?.toggleMaximize()}><WindowRoundedIcon fontSize="small" /></IconButton></Tooltip>
-      <Tooltip title="隐藏到托盘"><IconButton aria-label="隐藏到托盘" onClick={() => { if (isTauriRuntime()) void invoke('hide_to_tray') }}><CloseRoundedIcon fontSize="small" /></IconButton></Tooltip>
-    </Stack>
-  )
-}
-
-function GroupDialog(props: {
-  saving: boolean
-  doc: CategoryWorkspaceView
-  editableGroups: CollectionGroup[]
-  open: boolean
-  form: GroupFormState
-  onChange(form: GroupFormState): void
-  onClose(): void
-  onDelete(group: CollectionGroup): void
-  onMoveGroup(groupOrder: string[]): void
-  onNew(): void
-  onSave(): void
-}) {
-  const selected = props.editableGroups.find(group => group.id === props.form.id)
-  const [groupSortMode, setGroupSortMode] = React.useState(false)
-  const groupIds = props.editableGroups.map(group => group.id)
-  const moveGroup = (activeId: string, overId: string) => props.onMoveGroup(moveSortableId(groupIds, activeId, overId))
-
-  return (
-    <Dialog open={props.open} onClose={props.onClose} fullWidth maxWidth="sm">
-      <DialogContent sx={{ p: 3 }}>
-        <Stack spacing={2.25}>
-          <Box>
-            <Typography variant="h2">{props.form.id ? '编辑分组' : '创建分组'}</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>用分组把常用收藏按场景收纳。</Typography>
-          </Box>
-          <TextField
-            label="分组名称"
-            value={props.form.name}
-            onChange={event => props.onChange({ ...props.form, name: event.target.value })}
-            placeholder="例如：工作"
-            autoFocus
-            fullWidth
-          />
-          {props.editableGroups.length ? (
-            <Stack spacing={1}>
-              <Stack direction="row" spacing={1} alignItems="center">
-                <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>已有分组</Typography>
-                <SortModeButton enabled={groupSortMode} onClick={() => setGroupSortMode(current => !current)} disabled={props.saving || groupIds.length <= 1} />
-              </Stack>
-              <ScrollArea ariaLabel="已有分组列表" tone="surface" sx={{ maxHeight: 'min(320px, 42vh)' }} viewportSx={{ pr: 1.5, py: 0.25 }}>
-                <SortableRoot onMove={moveGroup}>
-                  <SortableSection items={groupIds}>
-                    <Stack spacing={1}>
-                      {props.editableGroups.map(group => {
-                        const active = group.id === props.form.id
-                        return (
-                          <SortableItem key={group.id} id={group.id} disabled={!groupSortMode || props.saving}>
-                            {({ setNodeRef, setHandleRef, handleProps, isDragging, style }) => (
-                              <Paper
-                                ref={setNodeRef}
-                                data-group-dialog-row={group.id}
-                                elevation={active ? 1 : 0}
-                                sx={{
-                                  flexShrink: 0,
-                                  borderRadius: 2,
-                                  bgcolor: active ? 'primary.main' : theme => alpha(theme.palette.primary.main, 0.06),
-                                  color: active ? 'primary.contrastText' : 'text.primary',
-                                  opacity: isDragging ? 0.55 : 1,
-                                  overflow: 'hidden',
-                                }}
-                                style={style}
-                              >
-                                <Stack direction="row" alignItems="center" spacing={0.5} sx={{ minHeight: 42, px: 0.75 }}>
-                                  <SortHandleButton
-                                    enabled={groupSortMode}
-                                    label={`拖拽排序分组 ${group.name}`}
-                                    handleRef={setHandleRef}
-                                    handleProps={handleProps}
-                                    isDragging={isDragging}
-                                  />
-                                  <ButtonBase
-                                    onClick={() => props.onChange({ id: group.id, name: group.name })}
-                                    sx={{
-                                      flex: 1,
-                                      minWidth: 0,
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'space-between',
-                                      gap: 1,
-                                      py: 0.75,
-                                      textAlign: 'left',
-                                    }}
-                                  >
-                                    <Typography noWrap fontWeight={900}>{group.name}</Typography>
-                                    <Chip size="small" label={`${groupItemCount(props.doc, group.id)} 个项目 · ${groupContainerCount(props.doc, group.id)} 个收纳夹`} />
-                                  </ButtonBase>
-                                </Stack>
-                              </Paper>
-                            )}
-                          </SortableItem>
-                        )
-                      })}
-                    </Stack>
-                  </SortableSection>
-                </SortableRoot>
-              </ScrollArea>
-            </Stack>
-          ) : null}
-          <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap">
-            {selected ? <Button color="error" startIcon={<DeleteOutlineRoundedIcon />} onClick={() => props.onDelete(selected)} disabled={props.saving}>删除分组</Button> : null}
-            <Box sx={{ flex: 1 }} />
-            <Button onClick={props.onNew}>新建</Button>
-            <Button variant="contained" onClick={props.onSave} disabled={props.saving}>保存</Button>
-          </Stack>
-        </Stack>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-function SettingsDialog(props: {
-  client: DirectClient | null
-  assetUrl?(assetId: string): string
-  categoryOrderSaving: boolean
-  lifecycleBusy: boolean
-  wallpaperBusy: boolean
-  doc: CategoryWorkspaceView
-  iconLayout: DesktopIconLayout
-  keyboardNavOrigin: KeyboardNavOrigin
-  open: boolean
-  status: DataDirStatus | null
-  onClearWallpaper(): void
-  onClose(): void
-  onPickDataDir(): void
-  onPickWallpaper(): void
-  onPreviewIconLayout(layout: DesktopIconLayout): void
-  onRemoveWallpaperPreset(id: string): void
-  onRestart(): void
-  onSaveCategoryOrder(categoryOrder: CollectionCategoryId[]): void
-  onSaveIconLayout(layout: DesktopIconLayout): void
-  onSaveKeyboardNavOrigin(origin: KeyboardNavOrigin): void
-  onSaveWallpaperPresetView(id: string, view: DesktopWallpaperView): void
-  onSelectWallpaperPreset(id: string): void
-}) {
-  const iconLayout = normalizeDesktopIconLayout(props.iconLayout)
-  const categories = orderedViewCategoryDefinitions(props.doc.categoryOrder)
-  const [categorySortMode, setCategorySortMode] = React.useState(false)
-  const updateDraftIconLayout = (patch: Partial<DesktopIconLayout>) => props.onPreviewIconLayout(normalizeDesktopIconLayout({ ...iconLayout, ...patch }))
-  const saveDraftIconLayout = (patch: Partial<DesktopIconLayout>) => props.onSaveIconLayout(normalizeDesktopIconLayout({ ...iconLayout, ...patch }))
-  const moveCategory = (activeId: string, overId: string) => props.onSaveCategoryOrder(moveSortableId(props.doc.categoryOrder, activeId as CollectionCategoryId, overId as CollectionCategoryId))
-
-  return (
-    <Dialog open={props.open} onClose={props.onClose} fullWidth maxWidth="md">
-      <DialogContent sx={{ p: 3 }}>
-        <Stack spacing={2.25}>
-          <Box>
-            <Typography variant="h2">设置</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>管理桌面图标、壁纸、外部控制、数据目录和后台状态。</Typography>
-          </Box>
-          <Paper elevation={0} sx={{ p: 2, borderRadius: 3, bgcolor: theme => alpha(theme.palette.primary.main, 0.06) }}>
-            <Stack spacing={1.5}>
-              <Stack direction="row" spacing={1} alignItems="flex-start">
-                <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Typography fontWeight={900}>分类顺序</Typography>
-                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.35 }}>调整顶部收藏类别的展示顺序，保存后会立即同步到主界面。</Typography>
-                </Box>
-                <SortModeButton enabled={categorySortMode} onClick={() => setCategorySortMode(current => !current)} disabled={props.categoryOrderSaving || categories.length <= 1} />
-              </Stack>
-              <SortableRoot onMove={moveCategory}>
-                <SortableSection items={props.doc.categoryOrder}>
-                  <Stack spacing={1}>
-                    {categories.map((category, index) => {
-                      const CategoryIcon = category.icon
-                      return (
-                        <SortableItem key={category.id} id={category.id} disabled={!categorySortMode || props.categoryOrderSaving}>
-                          {({ setNodeRef, setHandleRef, handleProps, isDragging, style }) => (
-                            <Paper
-                              ref={setNodeRef}
-                              elevation={0}
-                              sx={{
-                                p: 1.25,
-                                borderRadius: 2.5,
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 1.25,
-                                bgcolor: 'rgba(255,255,255,0.72)',
-                                opacity: isDragging ? 0.55 : 1,
-                              }}
-                              style={style}
-                            >
-                              <SortHandleButton
-                                enabled={categorySortMode}
-                                label={`拖拽排序分类 ${category.label}`}
-                                handleRef={setHandleRef}
-                                handleProps={handleProps}
-                                isDragging={isDragging}
-                              />
-                              <Box sx={{ width: 28, height: 28, borderRadius: 2, display: 'grid', placeItems: 'center', bgcolor: theme => alpha(theme.palette.primary.main, 0.12), color: 'primary.main' }}>
-                                <CategoryIcon fontSize="small" />
-                              </Box>
-                              <Box sx={{ flex: 1, minWidth: 0 }}>
-                                <Typography fontWeight={900}>{category.label}</Typography>
-                                <Typography variant="caption" color="text.secondary">第 {index + 1} 位</Typography>
-                              </Box>
-                            </Paper>
-                          )}
-                        </SortableItem>
-                      )
-                    })}
-                  </Stack>
-                </SortableSection>
-              </SortableRoot>
-            </Stack>
-          </Paper>
-          <Paper elevation={0} sx={{ p: 2, borderRadius: 3, bgcolor: theme => alpha(theme.palette.primary.main, 0.06) }}>
-            <Stack spacing={1.75}>
-              <Box>
-                <Typography fontWeight={900}>桌面图标布局</Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.35 }}>控制桌面图标之间的行列间距，以及图标整体显示大小。</Typography>
-              </Box>
-              <Box sx={{ display: 'grid', gap: 2 }}>
-                <Box>
-                  <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                    <Typography fontWeight={800}>图标行间距</Typography>
-                    <Chip size="small" label={`${iconLayout.rowGap}px`} />
-                  </Stack>
-                  <Slider
-                    aria-label="图标行间距"
-                    value={iconLayout.rowGap}
-                    min={DESKTOP_ICON_GAP_MIN}
-                    max={DESKTOP_ICON_GAP_MAX}
-                    step={DESKTOP_ICON_GAP_STEP}
-                    marks={[
-                      { value: DESKTOP_ICON_GAP_MIN, label: `${DESKTOP_ICON_GAP_MIN}px` },
-                      { value: DESKTOP_ICON_GAP_MAX, label: `${DESKTOP_ICON_GAP_MAX}px` },
-                    ]}
-                    valueLabelDisplay="auto"
-                    valueLabelFormat={value => `${value}px`}
-                    onChange={(_, value) => updateDraftIconLayout({ rowGap: Array.isArray(value) ? value[0] : value })}
-                    onChangeCommitted={(_, value) => saveDraftIconLayout({ rowGap: Array.isArray(value) ? value[0] : value })}
-                  />
-                </Box>
-                <Box>
-                  <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                    <Typography fontWeight={800}>图标列间距</Typography>
-                    <Chip size="small" label={`${iconLayout.columnGap}px`} />
-                  </Stack>
-                  <Slider
-                    aria-label="图标列间距"
-                    value={iconLayout.columnGap}
-                    min={DESKTOP_ICON_GAP_MIN}
-                    max={DESKTOP_ICON_GAP_MAX}
-                    step={DESKTOP_ICON_GAP_STEP}
-                    marks={[
-                      { value: DESKTOP_ICON_GAP_MIN, label: `${DESKTOP_ICON_GAP_MIN}px` },
-                      { value: DESKTOP_ICON_GAP_MAX, label: `${DESKTOP_ICON_GAP_MAX}px` },
-                    ]}
-                    valueLabelDisplay="auto"
-                    valueLabelFormat={value => `${value}px`}
-                    onChange={(_, value) => updateDraftIconLayout({ columnGap: Array.isArray(value) ? value[0] : value })}
-                    onChangeCommitted={(_, value) => saveDraftIconLayout({ columnGap: Array.isArray(value) ? value[0] : value })}
-                  />
-                </Box>
-                <Box>
-                  <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                    <Typography fontWeight={800}>图标大小缩放</Typography>
-                    <Chip size="small" label={`${Math.round(iconLayout.iconScale * 100)}%`} />
-                  </Stack>
-                  <Slider
-                    aria-label="图标大小缩放"
-                    value={iconLayout.iconScale}
-                    min={DESKTOP_ICON_SCALE_MIN}
-                    max={DESKTOP_ICON_SCALE_MAX}
-                    step={DESKTOP_ICON_SCALE_STEP}
-                    marks={[
-                      { value: DESKTOP_ICON_SCALE_MIN, label: `${Math.round(DESKTOP_ICON_SCALE_MIN * 100)}%` },
-                      { value: 1, label: '100%' },
-                      { value: DESKTOP_ICON_SCALE_MAX, label: `${Math.round(DESKTOP_ICON_SCALE_MAX * 100)}%` },
-                    ]}
-                    valueLabelDisplay="auto"
-                    valueLabelFormat={value => `${Math.round(value * 100)}%`}
-                    onChange={(_, value) => updateDraftIconLayout({ iconScale: Array.isArray(value) ? value[0] : value })}
-                    onChangeCommitted={(_, value) => saveDraftIconLayout({ iconScale: Array.isArray(value) ? value[0] : value })}
-                  />
-                </Box>
-              </Box>
-              <Stack direction="row" justifyContent="flex-end">
-                <Button
-                  startIcon={<RestartAltRoundedIcon />}
-                  onClick={() => {
-                    props.onPreviewIconLayout(DEFAULT_DESKTOP_ICON_LAYOUT)
-                    props.onSaveIconLayout(DEFAULT_DESKTOP_ICON_LAYOUT)
-                  }}
-                >
-                  恢复默认图标布局
-                </Button>
-              </Stack>
-            </Stack>
-          </Paper>
-          <Paper elevation={0} sx={{ p: 2, borderRadius: 3, bgcolor: theme => alpha(theme.palette.primary.main, 0.06) }}>
-            <Stack spacing={1.5}>
-              <Box>
-                <Typography fontWeight={900}>键盘方向键选中</Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.35 }}>
-                  不按 Ctrl 直接按方向键时高亮选中桌面或收纳夹内图标，按 Enter / Space 打开；选择无高亮时首次按方向键的默认起始角。
-                </Typography>
-              </Box>
-              <Box
-                role="group"
-                aria-label="键盘选中起始位置"
-                sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1 }}
-              >
-                {KEYBOARD_NAV_ORIGIN_OPTIONS.map(option => {
-                  const selected = props.keyboardNavOrigin === option.value
-                  const isDefault = option.value === DEFAULT_KEYBOARD_NAV_ORIGIN
-                  return (
-                    <Button
-                      key={option.value}
-                      aria-pressed={selected}
-                      data-keyboard-nav-origin={option.value}
-                      variant={selected ? 'contained' : 'outlined'}
-                      onClick={() => props.onSaveKeyboardNavOrigin(option.value)}
-                      sx={{
-                        justifyContent: 'space-between',
-                        px: 1.5,
-                        py: 1,
-                        borderRadius: 2.5,
-                        fontWeight: 800,
-                        bgcolor: selected ? 'primary.main' : 'rgba(255,255,255,0.72)',
-                      }}
-                    >
-                      <span>{option.label}</span>
-                      {isDefault ? <Typography component="span" variant="caption" sx={{ opacity: selected ? 0.9 : 0.7 }}>默认</Typography> : null}
-                    </Button>
-                  )
-                })}
-              </Box>
-            </Stack>
-          </Paper>
-          <DesktopWallpaperSettings
-            assetUrl={props.assetUrl}
-            busy={props.wallpaperBusy}
-            wallpaper={props.doc.desktop.wallpaper}
-            onAddWallpaper={props.onPickWallpaper}
-            onClearWallpaper={props.onClearWallpaper}
-            onRemovePreset={props.onRemoveWallpaperPreset}
-            onSavePresetView={props.onSaveWallpaperPresetView}
-            onSelectPreset={props.onSelectWallpaperPreset}
-          />
-          {props.open && props.client && <ExternalAccessSettings client={props.client} />}
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5 }}>
-            <InfoBlock label="当前数据目录" value={props.status?.dataDir || '读取中'} mono />
-            <InfoBlock label="默认数据目录" value={props.status?.defaultDataDir || '读取中'} mono />
-            <InfoBlock label="数据版本" value={`${props.doc.schemaVersion} / ${props.doc.dataVersion}`} />
-            <InfoBlock label="可写状态" value={props.status?.writable ? '可写' : '不可写或未知'} />
-          </Box>
-          <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap">
-            <Button startIcon={<SplitscreenRoundedIcon />} onClick={props.onPickDataDir} disabled={props.lifecycleBusy}>选择数据目录</Button>
-            <Button startIcon={<RestartAltRoundedIcon />} onClick={props.onRestart} disabled={props.lifecycleBusy}>重启后台</Button>
-            <Button variant="contained" onClick={props.onClose}>完成</Button>
-          </Stack>
-        </Stack>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-function InfoBlock(props: { label: string; value: string; mono?: boolean }) {
-  return (
-    <Paper elevation={0} sx={{ p: 1.5, borderRadius: 2.5, minWidth: 0, bgcolor: theme => alpha(theme.palette.primary.main, 0.06) }}>
-      <Typography variant="caption" color="text.secondary">{props.label}</Typography>
-      <Typography sx={{ mt: 0.5, overflowWrap: 'anywhere', fontFamily: props.mono ? 'ui-monospace, SFMono-Regular, Consolas, monospace' : undefined }}>{props.value}</Typography>
-    </Paper>
-  )
-}
-
-function ConfirmDialog(props: { submitting: boolean; category: CategoryDefinition; confirm: ConfirmState; doc: CategoryWorkspaceView; onClose(): void; onConfirm(): void }) {
-  const matchingGroupItemCount = props.confirm?.kind === 'group' ? groupItemCount(props.doc, props.confirm.id) : 0
-  const matchingGroupContainerCount = props.confirm?.kind === 'group' ? groupContainerCount(props.doc, props.confirm.id) : 0
-  const remainingGroups = props.confirm?.kind === 'group' ? props.doc.groups.filter(group => group.id !== props.confirm?.id) : []
-  const groupObjectCount = matchingGroupItemCount + matchingGroupContainerCount
-  const groupCannotBeRemoved = props.confirm?.kind === 'group' && groupObjectCount > 0 && remainingGroups.length === 0
-  const containerItemCount = props.confirm?.kind === 'container' ? props.doc.items.filter(item => item.containerId === props.confirm?.id).length : 0
-  const message = props.confirm?.kind === 'group'
-    ? groupCannotBeRemoved
-      ? `分组“${props.confirm.label}”是最后一个有内容的分组。请先创建另一个分组，或清空里面的 ${matchingGroupItemCount} 个${props.category.singularLabel}和 ${matchingGroupContainerCount} 个收纳夹。`
-      : remainingGroups.length
-        ? `删除分组“${props.confirm.label}”？其中 ${matchingGroupItemCount} 个${props.category.singularLabel}和 ${matchingGroupContainerCount} 个收纳夹会移动到“${remainingGroups[0].name}”。`
-        : `删除空分组“${props.confirm.label}”？删除后当前分类会暂时没有分组。`
-    : props.confirm?.kind === 'container'
-      ? `删除收纳夹“${props.confirm.label}”？夹内 ${containerItemCount} 个项目会移回桌面。`
-      : `删除${props.category.singularLabel}“${props.confirm?.label || ''}”？`
-  return (
-    <Dialog open={Boolean(props.confirm)} onClose={props.onClose} fullWidth maxWidth="xs">
-      <DialogContent sx={{ p: 3 }}>
-        <Stack spacing={2.25}>
-          <Box>
-            <Typography variant="h2">确认删除</Typography>
-            <Typography color="text.secondary" sx={{ mt: 1 }}>
-              {message}
-            </Typography>
-          </Box>
-          <Stack direction="row" spacing={1} justifyContent="flex-end">
-            <Button onClick={props.onClose}>取消</Button>
-            <Button color="error" variant="contained" onClick={props.onConfirm} disabled={props.submitting || groupCannotBeRemoved}>确认删除</Button>
-          </Stack>
-        </Stack>
-      </DialogContent>
-    </Dialog>
   )
 }

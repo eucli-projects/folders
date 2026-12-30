@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -15,27 +14,69 @@ import (
 type systemOpenCommand struct {
 	Name string
 	Args []string
+	Dir  string
 }
 
 func (command systemOpenCommand) start() error {
 	if strings.TrimSpace(command.Name) == "" {
 		return errors.New("open command is required")
 	}
-	cmd := exec.Command(command.Name, command.Args...)
-	cmd.Env = sanitizedExternalEnv(os.Environ())
-	return cmd.Start()
+	workDir := resolveExternalWorkDir(command.Dir)
+	return startDetachedSystemCommand(
+		command.Name,
+		command.Args,
+		workDir,
+		sanitizedExternalEnv(os.Environ()),
+	)
 }
 
 func sanitizedExternalEnv(env []string) []string {
 	cleaned := make([]string, 0, len(env))
 	for _, entry := range env {
 		key, _, found := strings.Cut(entry, "=")
-		if found && strings.EqualFold(key, webview2UserDataFolderEnv) {
+		if found && isPrivateExternalEnvKey(key) {
 			continue
 		}
 		cleaned = append(cleaned, entry)
 	}
 	return cleaned
+}
+
+func isPrivateExternalEnvKey(key string) bool {
+	if key == "" {
+		return false
+	}
+	upper := strings.ToUpper(key)
+	return upper == webview2UserDataFolderEnv ||
+		strings.HasPrefix(upper, "FW_") ||
+		strings.HasPrefix(upper, "FOLDERS_")
+}
+
+func resolveExternalWorkDir(preferred string) string {
+	if dir := existingDirPath(preferred); dir != "" {
+		return dir
+	}
+	return userHomeWorkDir()
+}
+
+func userHomeWorkDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return existingDirPath(home)
+}
+
+func existingDirPath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	info, err := os.Stat(trimmed)
+	if err != nil || !info.IsDir() {
+		return ""
+	}
+	return trimmed
 }
 
 func openCollectionTarget(target collectionTarget) error {
@@ -68,16 +109,21 @@ func openCommandForPath(path string, goos string, folder bool) (systemOpenComman
 	if path == "" {
 		return systemOpenCommand{}, errors.New("path is required")
 	}
+	preferredDir := filepath.Dir(path)
+	if folder {
+		preferredDir = path
+	}
+	workDir := resolveExternalWorkDir(preferredDir)
 	switch goos {
 	case "windows":
 		if folder {
-			return systemOpenCommand{Name: "explorer", Args: []string{path}}, nil
+			return systemOpenCommand{Name: "explorer", Args: []string{path}, Dir: workDir}, nil
 		}
-		return systemOpenCommand{Name: "rundll32", Args: []string{"url.dll,FileProtocolHandler", path}}, nil
+		return systemOpenCommand{Name: "rundll32", Args: []string{"url.dll,FileProtocolHandler", path}, Dir: workDir}, nil
 	case "darwin":
-		return systemOpenCommand{Name: "open", Args: []string{path}}, nil
+		return systemOpenCommand{Name: "open", Args: []string{path}, Dir: workDir}, nil
 	default:
-		return systemOpenCommand{Name: "xdg-open", Args: []string{path}}, nil
+		return systemOpenCommand{Name: "xdg-open", Args: []string{path}, Dir: workDir}, nil
 	}
 }
 
@@ -86,13 +132,14 @@ func openCommandForURL(rawURL string, goos string) (systemOpenCommand, error) {
 	if err != nil {
 		return systemOpenCommand{}, err
 	}
+	workDir := userHomeWorkDir()
 	switch goos {
 	case "windows":
-		return systemOpenCommand{Name: "rundll32", Args: []string{"url.dll,FileProtocolHandler", target.URL}}, nil
+		return systemOpenCommand{Name: "rundll32", Args: []string{"url.dll,FileProtocolHandler", target.URL}, Dir: workDir}, nil
 	case "darwin":
-		return systemOpenCommand{Name: "open", Args: []string{target.URL}}, nil
+		return systemOpenCommand{Name: "open", Args: []string{target.URL}, Dir: workDir}, nil
 	default:
-		return systemOpenCommand{Name: "xdg-open", Args: []string{target.URL}}, nil
+		return systemOpenCommand{Name: "xdg-open", Args: []string{target.URL}, Dir: workDir}, nil
 	}
 }
 

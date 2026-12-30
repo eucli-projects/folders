@@ -65,6 +65,6 @@ go -C .dev-tools run ./cmd/run-actions --root .. ci-status
 go -C .dev-tools run ./cmd/run-actions --root .. ci-watch
 ```
 
-<!-- edm-dep: package.json @ deef61296032 -->
+<!-- edm-dep: package.json @ b3aec94c9fa9 -->
 <!-- edm-dep: fw-app.json @ a56e931afa64 -->
 <!-- edm-dep: eucli-run.json @ 194136152d64 -->

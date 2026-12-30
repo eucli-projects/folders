@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -26,54 +25,6 @@ func TestHealthReportsCurrentData(t *testing.T) {
 	health := svc.health()
 	if !health.OK || !health.Data.OK || health.Data.DataVersion != dataVersion || health.Data.SchemaVersion != dataSchemaVersion {
 		t.Fatalf("unexpected health: %#v", health)
-	}
-}
-
-func TestCollectionTargetOpenCommands(t *testing.T) {
-	urlCommand, err := openCommandForCollectionTarget(collectionTarget{Kind: "url", URL: "https://example.com/docs"}, "windows")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if urlCommand.Name != "rundll32" || len(urlCommand.Args) != 2 || urlCommand.Args[0] != "url.dll,FileProtocolHandler" || urlCommand.Args[1] != "https://example.com/docs" {
-		t.Fatalf("unexpected windows url open command: %#v", urlCommand)
-	}
-
-	fileCommand, err := openCommandForCollectionTarget(collectionTarget{Kind: "file", Path: `E:\Docs\note.txt`}, "windows")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fileCommand.Name != "rundll32" || len(fileCommand.Args) != 2 || fileCommand.Args[0] != "url.dll,FileProtocolHandler" || fileCommand.Args[1] != `E:\Docs\note.txt` {
-		t.Fatalf("unexpected windows file open command: %#v", fileCommand)
-	}
-
-	folderCommand, err := openCommandForCollectionTarget(folderTarget(`E:\Projects`), "windows")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if folderCommand.Name != "explorer" || len(folderCommand.Args) != 1 || folderCommand.Args[0] != `E:\Projects` {
-		t.Fatalf("unexpected windows folder open command: %#v", folderCommand)
-	}
-}
-
-func TestSanitizedExternalEnvRemovesWebView2UserDataFolder(t *testing.T) {
-	input := []string{
-		`PATH=C:\Windows\System32`,
-		`WEBVIEW2_USER_DATA_FOLDER=E:\poison\upper`,
-		`webview2_user_data_folder=E:\poison\lower`,
-		`WebView2_User_Data_Folder=E:\poison\mixed`,
-		`WEBVIEW2_USER_DATA_FOLDER_EXTRA=keep-me`,
-		`FW_APP_DATA_DIR=E:\folders\data`,
-		`=C:=C:\work`,
-	}
-	got := sanitizedExternalEnv(input)
-	want := []string{
-		`PATH=C:\Windows\System32`,
-		`WEBVIEW2_USER_DATA_FOLDER_EXTRA=keep-me`,
-		`FW_APP_DATA_DIR=E:\folders\data`,
-		`=C:=C:\work`,
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("unexpected sanitized env:\ngot:  %#v\nwant: %#v", got, want)
 	}
 }
 

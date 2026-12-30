@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | `adapter.toml`（契约 4） | 声明 `eucli-cf` 开分支时由 `launch/launch.example.json` 渲染 `launch/launch.local.json` | 调整开分支自动生成规则时（详见 [launch/README.md](../launch/README.md)） |
 | [common/](common/README.md) | 纯 Go 零依赖公共底座（自隔离、进程树、造数引擎、CI 路由、动作编排、预览与占位原语）与原生 CDP 支撑（`node-cdp/`） | 新增或扩展验证原子、造数引擎与 CDP 脚本时 |
-| [cmd/run-actions/](cmd/run-actions/README.md) | 跨平台读取 `eucli-run.json` 顺序编排薄封装动作 | 本地或云端 CI 触发组合验证入口时 |
+| [cmd/run-actions/](cmd/run-actions/README.md) | 跨平台读取 `eucli-run.json` 顺序或有界并行编排薄封装动作 | 本地或云端 CI 触发组合验证入口时 |
 | [cmd/ci-route/](cmd/ci-route/README.md) | 将重型验证默认路由到云端 CI 并保留 `*-local` 离线兜底 | 触发 `verify-all` / `verify-instances` 时 |
 | [cmd/eucli-testdata/](cmd/eucli-testdata/README.md) | `eucli-test-base` 纯 Go 造数底座命令行（`list` / `generate` / `clean`） | 核对 Go 造数底座生命周期契约时 |
 | [eucli-testdata/](eucli-testdata/README.md) | `folders` 业务测试数据生成器（空桌面、展示集、压力桌面、定向注入与损坏/旧版样本） | 外部目录注入确定性收藏集测试数据时 |

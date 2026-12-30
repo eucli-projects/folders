@@ -37,7 +37,7 @@ pnpm run apps:version:check  # 校验版本号一致性
 | `eucli-run run folders verify-all-local` | 本机兜底：全量闭环（`verify-static` → `verify-unit` → `verify-instances-local`） |
 | `eucli-run run folders testdata-list` | 查看业务测试数据生成器预设与主题清单 |
 
-底层 `atom-*` 原子只做一件事、可独立直调；上层 `verify-*` 仅按动作名引用并自由叠层串行编排，真实动作与契约以 `eucli-run.json` 为准。各工具的参数、用法与细节见对应说明：
+底层 `atom-*` 原子只做一件事、可独立直调；上层 `verify-*` 仅按动作名引用并自由叠层编排（支持顺序与 `--parallel` 有界并行），真实动作与契约以 `eucli-run.json` 为准。各工具的参数、用法与细节见对应说明：
 
 - [开发工具总览](../.dev-tools/README.md)
 - [本地隔离预览启动器](../.dev-tools/dev-preview/README.md)
@@ -67,4 +67,4 @@ go -C .dev-tools run ./cmd/run-actions --root .. ci-watch
 
 <!-- edm-dep: package.json @ b3aec94c9fa9 -->
 <!-- edm-dep: fw-app.json @ a56e931afa64 -->
-<!-- edm-dep: eucli-run.json @ 194136152d64 -->
+<!-- edm-dep: eucli-run.json @ 336d6b786105 -->

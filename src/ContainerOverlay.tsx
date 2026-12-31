@@ -230,7 +230,7 @@ export function ContainerOverlay(props: Props): React.ReactNode {
         }}
         viewportSx={{ px: { xs: 2.5, sm: 7, lg: 10 }, py: { xs: 3, sm: 6 } }}
       >
-        {items.length || props.dropTargetActive ? (
+        {items.length || props.dropTargetActive || props.softClosed ? (
           <ContainerGridCanvas
             assetUrl={props.assetUrl}
             containerId={container.id}

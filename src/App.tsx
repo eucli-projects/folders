@@ -607,11 +607,12 @@ export function App() {
   const overlayHiddenItemId = drag.dragUiState?.entity.kind === 'item' &&
     drag.dragUiState.entity.sourceSurface === 'container' &&
     drag.dragUiState.hasExitedSourceContainer &&
+    drag.hoverOpenedContainer?.id !== drag.dragUiState.entity.sourceContainerId &&
     activeOverlayContainer?.id === drag.dragUiState.entity.sourceContainerId
     ? drag.dragUiState.entity.item.id
     : undefined
   const selectedGroup = doc.groups.find(group => group.id === groupId)
-  const shortcutNavEnabled = phase === 'ready' && categorySynced && !metadataIntent && !mutations.importDialogOpen && !mutations.groupEditorOpen && !mutations.confirm && !settingsOpen && !itemEditor.editing && !mutations.containerEditorOpen
+  const shortcutNavEnabled = phase === 'ready' && categorySynced && !drag.isDragging && !metadataIntent && !mutations.importDialogOpen && !mutations.groupEditorOpen && !mutations.confirm && !settingsOpen && !itemEditor.editing && !mutations.containerEditorOpen
   const gridNavEnabled = shortcutNavEnabled && !contextMenu && !drag.isDragging && !drag.hoverOpenedContainer
   const keyboardNavScopeKey = containerView
     ? `container:${activeCategoryId}:${groupId}:${containerView.id}`

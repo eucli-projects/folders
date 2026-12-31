@@ -416,5 +416,25 @@ describe('统一世界跨面拖拽状态机 (unifiedDragState.ts)', () => {
       targetItemName: 'b',
       layout: { x: 1, y: 0 },
     })
+
+    // 7. 移出到桌面后再次 Ctrl 停留展开原收纳夹 F -> 识别为夹内重排（isExternalDrop=false）而非跨夹移入
+    const reopenedOriginF = makeContainerSurface(folderF, [insideM, insideN], { openedByHover: true })
+    const reentrySession = makeSession(entity, {
+      hasExitedSourceContainer: true,
+      hoverOpenedContainerId: 'f',
+      hasEnteredHoverContainer: true,
+    })
+    const reentryPt = cellCenter(reopenedOriginF.gridRect, { x: 2, y: 0 }, CONTAINER_METRICS)
+    const reentryFrame = resolveUnifiedDragFrame(reentrySession, reentryPt, desktop, reopenedOriginF)
+    expect(reentryFrame.activeVisualSurface).toBe('container')
+    expect(reentryFrame.target).toEqual({
+      kind: 'container-cell',
+      surface: 'container',
+      containerId: 'f',
+      containerName: folderF.name,
+      layout: { x: 2, y: 0 },
+      occupantItemId: null,
+      isExternalDrop: false,
+    })
   })
 })

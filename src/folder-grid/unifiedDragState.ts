@@ -301,9 +301,13 @@ export function resolveUnifiedDragFrame(
     if (hasEntered) {
       const exited = isPointOutsideRectWithHysteresis(pointer.clientX, pointer.clientY, openContainer.panelRect)
       if (!exited) {
+        const isExternalDrop = !(
+          session.entity.sourceSurface === 'container' &&
+          session.entity.sourceContainerId === openContainer.container.id
+        )
         return {
           activeVisualSurface: 'container',
-          target: resolveContainerCellTarget(session, pointer, openContainer, true),
+          target: resolveContainerCellTarget(session, pointer, openContainer, isExternalDrop),
           hoverOpenCandidateId: null,
           shouldCloseHoverContainer: false,
           hasExitedSourceContainer: session.hasExitedSourceContainer,

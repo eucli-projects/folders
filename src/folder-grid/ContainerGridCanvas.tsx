@@ -123,7 +123,7 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
 
   const draggedOwnItemId = dragUiState?.entity.sourceSurface === 'container' &&
     dragUiState.entity.sourceContainerId === props.containerId &&
-    !dragUiState.hasExitedSourceContainer
+    (!dragUiState.hasExitedSourceContainer || dragUiState.hoverOpenedContainerId === props.containerId)
     ? dragUiState.entity.item.id
     : null
   const originGhostItem = draggedOwnItemId ? itemById.get(draggedOwnItemId) ?? null : null

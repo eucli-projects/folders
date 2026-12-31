@@ -382,6 +382,7 @@ export function useUnifiedDesktopDrag(options: UseUnifiedDesktopDragOptions) {
 
       case 'desktop-merge-item': {
         if (entity.kind !== 'item') return
+        if (entity.sourceSurface === 'container') current.setContainerView(null)
         void current.createContainerFromItems(entity.item.id, target.targetItemId, target.layout)
         return
       }
@@ -526,6 +527,7 @@ export function useUnifiedDesktopDrag(options: UseUnifiedDesktopDragOptions) {
         if (!active) return
         if (event.ctrlKey || active.ctrlKey) {
           event.preventDefault()
+          event.stopImmediatePropagation()
           return
         }
         const viewport = active.activeVisualSurface === 'container'

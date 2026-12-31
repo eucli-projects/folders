@@ -81,7 +81,6 @@ type UseWorkspaceMutationsOptions = {
   setSearch: React.Dispatch<React.SetStateAction<string>>
   setEditing: React.Dispatch<React.SetStateAction<CollectionItem | null>>
   setContainerView: React.Dispatch<React.SetStateAction<CollectionContainer | null>>
-  setContainerDropViewState(next: CollectionContainer | null): void
   closeContextMenu(): void
   showToast(message: string, severity: 'error' | 'warning' | 'success' | 'info'): void
   requestParams(params?: Record<string, unknown>): Record<string, unknown>
@@ -116,7 +115,6 @@ export function useWorkspaceMutations(options: UseWorkspaceMutationsOptions) {
     setSearch,
     setEditing,
     setContainerView,
-    setContainerDropViewState,
     closeContextMenu,
     showToast,
     requestParams,
@@ -225,7 +223,6 @@ export function useWorkspaceMutations(options: UseWorkspaceMutationsOptions) {
     setSearch('')
     setEditing(null)
     setContainerView(null)
-    setContainerDropViewState(null)
     cancelWebIconDiscovery()
     const warnings: string[] = []
     try {
@@ -341,7 +338,6 @@ export function useWorkspaceMutations(options: UseWorkspaceMutationsOptions) {
       applyWorkspace(nextDoc)
       const movedItem = nextDoc.items.find(item => item.id === sourceItemId)
       const nextContainer = movedItem?.containerId ? nextDoc.containers.find(container => container.id === movedItem.containerId) : null
-      setContainerDropViewState(null)
       if (nextContainer) setContainerView(nextContainer)
     } catch (e) {
       showToast(errorMessage(e, '自动创建收纳夹失败'), 'error')
@@ -412,7 +408,6 @@ export function useWorkspaceMutations(options: UseWorkspaceMutationsOptions) {
       showToast(errorMessage(e, '移出到桌面失败'), 'error')
       return
     }
-    setContainerDropViewState(null)
     setContainerView(null)
     docRef.current = optimisticDoc
     setDoc(optimisticDoc)

@@ -10,10 +10,13 @@ import {
   DESKTOP_ICON_TITLE_SHADOW,
 } from './desktopIconTokens'
 
+export type DesktopGridIconTargetState = 'swap' | 'folder-accept' | 'merge' | null
+
 type Props = {
   assetUrl?(assetId: string): string | null
   workspace: CategoryWorkspace
   dragging: boolean
+  dragTargetState?: DesktopGridIconTargetState
   entry: DesktopGridEntry
   metrics: FolderGridMetrics
   selected?: boolean
@@ -31,6 +34,7 @@ export function DesktopGridIcon(props: Props): React.ReactNode {
       <CollectionItemIconTile
         assetUrl={props.assetUrl}
         dragging={props.dragging}
+        dragTargetState={props.dragTargetState === 'swap' || props.dragTargetState === 'merge' ? props.dragTargetState : null}
         item={props.entry.item}
         metrics={props.metrics}
         selected={props.selected}
@@ -44,9 +48,12 @@ export function DesktopGridIcon(props: Props): React.ReactNode {
 
   const detailLabel = props.entry.kind === 'container' ? `${props.entry.itemCount || 0} 个项目` : null
   const containerItems = props.entry.kind === 'container' ? props.workspace.items.filter(item => item.containerId === props.entry.id).slice(0, 4) : []
+  const isFolderAccept = props.dragTargetState === 'folder-accept'
+  const isSwapTarget = props.dragTargetState === 'swap'
 
   return (
     <Box
+      data-drag-target-state={props.dragTargetState || undefined}
       onContextMenu={event => {
         event.preventDefault()
         event.stopPropagation()
@@ -59,8 +66,14 @@ export function DesktopGridIcon(props: Props): React.ReactNode {
         cursor: props.dragging ? 'grabbing' : 'grab',
         touchAction: 'none',
         userSelect: 'none',
-        transition: props.dragging ? 'none' : 'transform .16s ease, filter .16s ease',
-        transform: props.dragging ? 'scale(1.06)' : 'scale(1)',
+        transition: props.dragging ? 'none' : 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1), filter 160ms ease',
+        transform: props.dragging
+          ? 'scale(1.06)'
+          : isFolderAccept
+            ? 'scale(1.07)'
+            : isSwapTarget
+              ? 'scale(0.95)'
+              : 'scale(1)',
         filter: props.dragging ? `drop-shadow(${DESKTOP_ICON_DRAG_SHADOW})` : 'none',
       }}
     >
@@ -82,13 +95,29 @@ export function DesktopGridIcon(props: Props): React.ReactNode {
           borderRadius: 4,
           color: 'inherit',
           textAlign: 'center',
-          bgcolor: props.selected ? 'rgba(37, 99, 235, 0.28)' : 'transparent',
-          outline: props.selected ? '2px solid rgba(255, 255, 255, 0.96)' : 'none',
-          outlineOffset: props.selected ? 2 : 0,
-          boxShadow: props.selected
-            ? '0 0 0 5px rgba(37, 99, 235, 0.52), 0 14px 30px rgba(15, 23, 42, 0.28)'
-            : 'none',
-          backdropFilter: props.selected ? 'blur(8px)' : undefined,
+          bgcolor: isFolderAccept
+            ? 'rgba(37, 99, 235, 0.22)'
+            : isSwapTarget
+              ? 'rgba(255, 255, 255, 0.14)'
+              : props.selected
+                ? 'rgba(37, 99, 235, 0.28)'
+                : 'transparent',
+          outline: isFolderAccept
+            ? '2.5px solid rgba(96, 165, 250, 0.98)'
+            : isSwapTarget
+              ? '2px solid rgba(255, 255, 255, 0.72)'
+              : props.selected
+                ? '2px solid rgba(255, 255, 255, 0.96)'
+                : 'none',
+          outlineOffset: isFolderAccept || isSwapTarget || props.selected ? 2 : 0,
+          boxShadow: isFolderAccept
+            ? '0 0 0 6px rgba(59, 130, 246, 0.34), 0 18px 36px rgba(37, 99, 235, 0.28)'
+            : isSwapTarget
+              ? '0 0 0 4px rgba(59, 130, 246, 0.22), 0 12px 24px rgba(15, 23, 42, 0.22)'
+              : props.selected
+                ? '0 0 0 5px rgba(37, 99, 235, 0.52), 0 14px 30px rgba(15, 23, 42, 0.28)'
+                : 'none',
+          backdropFilter: isFolderAccept || isSwapTarget || props.selected ? 'blur(8px)' : undefined,
           transition: 'background-color .14s ease, box-shadow .14s ease, outline-color .14s ease',
           '& .desktop-grid-icon-surface': props.selected ? {
             transform: 'translateY(-3px) scale(1.03)',

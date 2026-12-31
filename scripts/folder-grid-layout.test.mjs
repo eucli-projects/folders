@@ -64,14 +64,38 @@ describe('folder grid layout', () => {
     assert.deepEqual(layouts.get('new'), { x: 0, y: 0 })
   })
 
-  it('pushes icons forward when dragging into an occupied grid slot', () => {
+  it('swaps only the target icon when dragging into an occupied grid slot in the same grid', () => {
     const items = [item('a', 0, 0), item('b', 1, 0), item('c', 2, 0)]
     const columns = getFolderGridColumnCount(canvasWidthForColumns(4))
     const base = buildFolderGridLayoutMap(items, columns)
     const next = resolveFolderGridDragLayout(items, base, 'a', { x: 1, y: 0 }, columns)
     assert.deepEqual(next.get('a'), { x: 1, y: 0 })
-    assert.deepEqual(next.get('b'), { x: 2, y: 0 })
-    assert.deepEqual(next.get('c'), { x: 3, y: 0 })
-    assert.deepEqual(diffFolderGridLayouts(base, next).map(patch => patch.id), ['a', 'b', 'c'])
+    assert.deepEqual(next.get('b'), { x: 0, y: 0 })
+    assert.deepEqual(next.get('c'), { x: 2, y: 0 })
+    assert.deepEqual(diffFolderGridLayouts(base, next).map(patch => patch.id), ['a', 'b'])
+  })
+
+  it('moves only the dragged icon when dropping into an empty grid slot', () => {
+    const items = [item('a', 0, 0), item('b', 1, 0), item('c', 2, 0)]
+    const columns = getFolderGridColumnCount(canvasWidthForColumns(4))
+    const base = buildFolderGridLayoutMap(items, columns)
+    const next = resolveFolderGridDragLayout(items, base, 'a', { x: 3, y: 1 }, columns)
+    assert.deepEqual(next.get('a'), { x: 3, y: 1 })
+    assert.deepEqual(next.get('b'), { x: 1, y: 0 })
+    assert.deepEqual(next.get('c'), { x: 2, y: 0 })
+    assert.deepEqual(diffFolderGridLayouts(base, next).map(patch => patch.id), ['a'])
+  })
+
+  it('displaces only the single occupant to the nearest free cell for external drops', () => {
+    const items = [item('a', 0, 0), item('b', 1, 0), item('c', 2, 0), item('d', 3, 0)]
+    const columns = getFolderGridColumnCount(canvasWidthForColumns(4))
+    const base = buildFolderGridLayoutMap(items, columns)
+    const next = resolveFolderGridDragLayout([...items, item('ext')], base, 'ext', { x: 1, y: 0 }, columns)
+    assert.deepEqual(next.get('ext'), { x: 1, y: 0 })
+    assert.deepEqual(next.get('b'), { x: 1, y: 1 })
+    assert.deepEqual(next.get('a'), { x: 0, y: 0 })
+    assert.deepEqual(next.get('c'), { x: 2, y: 0 })
+    assert.deepEqual(next.get('d'), { x: 3, y: 0 })
+    assert.deepEqual(diffFolderGridLayouts(base, next).map(patch => patch.id), ['ext', 'b'])
   })
 })

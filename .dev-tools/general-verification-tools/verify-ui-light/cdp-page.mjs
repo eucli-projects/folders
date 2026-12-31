@@ -647,6 +647,43 @@ export function createCdpPage(connection, { evidenceDir, defaultTimeoutMs = DEFA
         await dispatchKey(connection, keyName)
       },
     },
+    mouse: {
+      async move(x, y, { buttons = 0, modifiers = 0 } = {}) {
+        await connection.send('Input.dispatchMouseEvent', {
+          type: 'mouseMoved',
+          x,
+          y,
+          button: buttons === 1 ? 'left' : 'none',
+          buttons,
+          modifiers,
+        })
+      },
+      async down(x, y, { button = 'left', modifiers = 0 } = {}) {
+        const cdpButton = button === 'right' ? 'right' : 'left'
+        const buttons = cdpButton === 'right' ? 2 : 1
+        await connection.send('Input.dispatchMouseEvent', {
+          type: 'mousePressed',
+          x,
+          y,
+          button: cdpButton,
+          buttons,
+          clickCount: 1,
+          modifiers,
+        })
+      },
+      async up(x, y, { button = 'left', modifiers = 0 } = {}) {
+        const cdpButton = button === 'right' ? 'right' : 'left'
+        await connection.send('Input.dispatchMouseEvent', {
+          type: 'mouseReleased',
+          x,
+          y,
+          button: cdpButton,
+          buttons: 0,
+          clickCount: 1,
+          modifiers,
+        })
+      },
+    },
     request: {
       async get(url) {
         const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(timeoutBudgetMs) })

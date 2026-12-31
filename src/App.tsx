@@ -15,15 +15,15 @@ import { createDirectClient, getTauriWindowSafe, isTauriRuntime } from './backen
 import { categoryDefinition, itemTargetValue, orderedViewCategoryDefinitions } from './categoryRegistry'
 import { clipboardImageDataUrlFromPasteEvent } from './clipboardImage'
 import type { ClipboardPathInspection } from './clipboardTextTarget'
-import { extractedItemIdForContainerView, isContainerSoftClosedForExtractDrag } from './containerExtractDragState'
-import { isContainerDropTargetActive } from './desktopDragState'
 import { wallpaperDeckFromWorkspace, wallpaperDeckWithWorkspace } from './desktopWallpaperDeck'
 import { AppFeedback } from './feedback/ConnectionToast'
 import { useToast } from './feedback/Toast'
+import { DragPortalCard } from './folder-grid/DragPortalCard'
 import { FolderGridCanvas } from './folder-grid/FolderGridCanvas'
 import { buildDesktopGridEntries, desktopEntryKey, filterDesktopGridEntries } from './folder-grid/desktopEntries'
-import { normalizeDesktopIconLayout } from './folder-grid/iconLayout'
+import { createFolderGridMetrics, normalizeDesktopIconLayout } from './folder-grid/iconLayout'
 import { DEFAULT_KEYBOARD_NAV_ORIGIN, normalizeKeyboardNavOrigin } from './folder-grid/keyboardNavigation'
+import { useUnifiedDesktopDrag } from './folder-grid/useUnifiedDesktopDrag'
 import { resolveGroupSelection } from './groupSelection'
 import { collectWorkspaceIconAssetIds } from './iconAssetCache'
 import type {
@@ -46,7 +46,6 @@ import type {
 } from './types'
 import { useCollectionChanges } from './useCollectionChanges'
 import { useCollectionShortcutNavigation } from './useCollectionShortcutNavigation'
-import { useDesktopDragController } from './useDesktopDragController'
 import { useItemEditor } from './useItemEditor'
 import { useWorkspaceMutations, type UIStatePatch } from './useWorkspaceMutations'
 import {
@@ -65,7 +64,7 @@ import type { MetadataIntent } from './web-metadata/model'
 type KeyboardGridSelection = { scopeKey: string; entryKey: string } | null
 
 const appWindow = getTauriWindowSafe()
-const CONTAINER_HOVER_OPEN_MS = 520
+const CONTAINER_HOVER_OPEN_MS = 400
 
 function warmWorkspaceIcons(targetClient: DirectClient | null, workspace: CategoryWorkspace, activeGroupId: string): void {
   if (!targetClient) return
@@ -110,7 +109,6 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = React.useState(false)
   const [metadataIntent, setMetadataIntent] = React.useState<MetadataIntent>(null)
   const [containerView, setContainerView] = React.useState<CollectionContainer | null>(null)
-  const [containerDropView, setContainerDropView] = React.useState<CollectionContainer | null>(null)
   const [contextMenu, setContextMenu] = React.useState<ContextMenuState>(null)
 
   const clientRef = React.useRef<DirectClient | null>(null)
@@ -123,9 +121,9 @@ export function App() {
   const uiStateSaveQueueRef = React.useRef<Promise<void>>(Promise.resolve())
   const categorySwitchSeqRef = React.useRef(0)
   const pasteQueue = React.useRef({ tail: Promise.resolve(), count: 0 })
-  const containerDropViewRef = React.useRef<CollectionContainer | null>(null)
   const hoverOpenTimerRef = React.useRef<number | null>(null)
   const hoverOpenTargetIdRef = React.useRef<string | null>(null)
+  const dragCancelRef = React.useRef<() => void>(() => {})
   const readyRef = React.useRef(false)
 
   const subscribeIconCache = React.useCallback(
@@ -146,10 +144,6 @@ export function App() {
   const requestParamsForCategory = React.useCallback((categoryId: CollectionCategoryId, params?: Record<string, unknown>) => ({ categoryId, ...(params || {}) }), [])
 
   const closeContextMenu = React.useCallback(() => setContextMenu(null), [])
-  const setContainerDropViewState = React.useCallback((next: CollectionContainer | null) => {
-    containerDropViewRef.current = next
-    setContainerDropView(next)
-  }, [])
 
   const clearHoverOpenTimer = React.useCallback(() => {
     if (hoverOpenTimerRef.current == null) return
@@ -231,7 +225,6 @@ export function App() {
     docRef.current = nextDoc
     setDoc(nextDoc)
     setContainerView(view => view ? nextDoc.containers.find(c => c.id === view.id) ?? null : null)
-    setContainerDropViewState(containerDropViewRef.current ? nextDoc.containers.find(c => c.id === containerDropViewRef.current?.id) ?? null : null)
     const serverOrigin = normalizeKeyboardNavOrigin(nextDoc.uiState.keyboardNavOrigin)
     if (uiStatePendingSavesRef.current === 0) {
       uiStateRef.current = {
@@ -253,7 +246,7 @@ export function App() {
         )
       }
     }
-  }, [persistUIState, setContainerDropViewState])
+  }, [persistUIState])
 
   const commitGroupSelection = React.useCallback((resolvedGroupId: string) => {
     setKeyboardSelection(null)
@@ -326,7 +319,6 @@ export function App() {
         setSearch('')
         setEditing(null)
         setContainerView(null)
-        setContainerDropViewState(null)
         setContextMenu(null)
         void refreshWallpaperDeck(currentClient)
         void (async () => {
@@ -346,7 +338,7 @@ export function App() {
         }
       }
     })()
-  }, [cancelWebIconDiscovery, persistUIState, refreshWallpaperDeck, setContainerDropViewState, setEditing, showToast, updateWallpaperDeckCategory])
+  }, [cancelWebIconDiscovery, persistUIState, refreshWallpaperDeck, setEditing, showToast, updateWallpaperDeckCategory])
 
   const saveKeyboardNavOrigin = React.useCallback(async (nextOrigin: KeyboardNavOrigin) => {
     const normalized = normalizeKeyboardNavOrigin(nextOrigin)
@@ -382,7 +374,6 @@ export function App() {
     setSearch,
     setEditing,
     setContainerView,
-    setContainerDropViewState,
     closeContextMenu,
     showToast,
     requestParams,
@@ -398,13 +389,15 @@ export function App() {
     pickImagePath,
   })
 
-  const drag = useDesktopDragController({
+  const visibleIconLayout = mutations.iconLayoutDraft || doc.desktop.iconLayout
+  const desktopMetrics = React.useMemo(() => createFolderGridMetrics(visibleIconLayout), [visibleIconLayout])
+
+  const drag = useUnifiedDesktopDrag({
     doc,
+    docRef,
     containerView,
     setContainerView,
-    containerDropViewRef,
-    setContainerDropViewState,
-    showToast,
+    desktopMetrics,
     scheduleHoverOpen,
     clearHoverOpenTimer,
     saveItemContainer: mutations.saveItemContainer,
@@ -413,13 +406,14 @@ export function App() {
     saveDesktopLayouts: mutations.saveDesktopLayouts,
     extractContainerItemToDesktop: mutations.extractContainerItemToDesktop,
   })
+  dragCancelRef.current = drag.cancelDrag
 
   const categorySynced = doc.id === activeCategoryId
   const refreshExternal = React.useCallback((next: CategoryWorkspaceView) => {
     applyWorkspace(next)
     setContextMenu(null)
   }, [applyWorkspace])
-  useCollectionChanges(client, activeCategoryId, phase !== 'ready' || !categorySynced || !!drag.desktopDrag || !!drag.containerExtractDrag, refreshExternal)
+  useCollectionChanges(client, activeCategoryId, phase !== 'ready' || !categorySynced || drag.isDragging, refreshExternal)
 
   const refreshStatus = React.useCallback(async () => {
     if (!isTauriRuntime()) return null
@@ -484,7 +478,6 @@ export function App() {
       closeSettings()
       mutations.setGroupEditorOpen(false)
       setContainerView(null)
-      setContainerDropViewState(null)
     }
   }
 
@@ -540,7 +533,7 @@ export function App() {
   React.useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
       if (event.defaultPrevented || phase !== 'ready' || !categorySynced || !client) return
-      if (metadataIntent || itemEditor.editing || settingsOpen || mutations.groupEditorOpen || mutations.containerEditorOpen || mutations.importDialogOpen || mutations.confirm || containerView || containerDropView || drag.desktopDrag || drag.containerExtractDrag) return
+      if (metadataIntent || itemEditor.editing || settingsOpen || mutations.groupEditorOpen || mutations.containerEditorOpen || mutations.importDialogOpen || mutations.confirm || containerView || drag.isDragging) return
       if (isInteractiveTarget(event.target)) return
       const text = event.clipboardData?.getData('text/plain') || ''
       if (!text.trim()) return
@@ -552,7 +545,7 @@ export function App() {
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [metadataIntent, activeCategoryId, categorySynced, mutations.importDialogOpen, applyWorkspace, cancelWebIconDiscovery, client, mutations.confirm, containerDropView, mutations.containerEditorOpen, drag.containerExtractDrag, containerView, drag.desktopDrag, doc, itemEditor.editing, mutations.groupEditorOpen, groupId, persistUIState, phase, requestParamsForCategory, settingsOpen, showToast, updateWallpaperDeckCategory])
+  }, [metadataIntent, activeCategoryId, categorySynced, mutations.importDialogOpen, applyWorkspace, cancelWebIconDiscovery, client, mutations.confirm, mutations.containerEditorOpen, containerView, drag.isDragging, doc, itemEditor.editing, mutations.groupEditorOpen, groupId, persistUIState, phase, requestParamsForCategory, settingsOpen, showToast, updateWallpaperDeckCategory])
 
   React.useEffect(() => {
     const close = () => setContextMenu(null)
@@ -561,7 +554,10 @@ export function App() {
     return () => { window.removeEventListener('resize', close); window.removeEventListener('scroll', close, true) }
   }, [])
 
-  React.useEffect(() => () => clearHoverOpenTimer(), [clearHoverOpenTimer])
+  React.useEffect(() => () => {
+    clearHoverOpenTimer()
+    dragCancelRef.current()
+  }, [clearHoverOpenTimer])
 
   async function pickDataDir() {
     setLifecycleBusy(true); setError(null)
@@ -574,7 +570,6 @@ export function App() {
     if (entry.kind === 'item' && entry.item) void mutations.openItem(entry.item)
     if (entry.kind === 'container' && entry.container) {
       setKeyboardSelection(null)
-      setContainerDropViewState(null)
       setContainerView(entry.container)
       setContextMenu(null)
     }
@@ -601,13 +596,23 @@ export function App() {
     () => new Set(doc.items.filter(item => item.groupId === groupId).map(item => importTargetSignature(item.target.kind, itemTargetValue(item)))),
     [doc.items, groupId],
   )
-  const visibleIconLayout = mutations.iconLayoutDraft || doc.desktop.iconLayout
-  const externalDesktopDragPreview = drag.containerExtractDrag?.mode === 'desktop' ? drag.containerExtractDrag.desktopDrag : null
-  const containerSoftClosed = isContainerSoftClosedForExtractDrag(drag.containerExtractDrag, containerView)
-  const dropContainerHiddenItemId = extractedItemIdForContainerView(drag.containerExtractDrag, containerDropView)
+  const activeOverlayContainer = drag.hoverOpenedContainer || containerView
+  const overlaySoftClosed = drag.isSourceContainerSoftClosed
+  const overlayDropTargetActive = Boolean(
+    activeOverlayContainer &&
+    drag.dragUiState?.target.kind === 'container-cell' &&
+    drag.dragUiState.target.containerId === activeOverlayContainer.id &&
+    drag.dragUiState.target.isExternalDrop,
+  )
+  const overlayHiddenItemId = drag.dragUiState?.entity.kind === 'item' &&
+    drag.dragUiState.entity.sourceSurface === 'container' &&
+    drag.dragUiState.hasExitedSourceContainer &&
+    activeOverlayContainer?.id === drag.dragUiState.entity.sourceContainerId
+    ? drag.dragUiState.entity.item.id
+    : undefined
   const selectedGroup = doc.groups.find(group => group.id === groupId)
   const shortcutNavEnabled = phase === 'ready' && categorySynced && !metadataIntent && !mutations.importDialogOpen && !mutations.groupEditorOpen && !mutations.confirm && !settingsOpen && !itemEditor.editing && !mutations.containerEditorOpen
-  const gridNavEnabled = shortcutNavEnabled && !contextMenu && !drag.desktopDrag && !drag.containerExtractDrag && !containerDropView
+  const gridNavEnabled = shortcutNavEnabled && !contextMenu && !drag.isDragging && !drag.hoverOpenedContainer
   const keyboardNavScopeKey = containerView
     ? `container:${activeCategoryId}:${groupId}:${containerView.id}`
     : `desktop:${activeCategoryId}:${groupId}:${search}`
@@ -701,7 +706,7 @@ export function App() {
         />
 
         <AppFeedback
-          paused={!!drag.desktopDrag || !!drag.containerExtractDrag}
+          paused={drag.isDragging}
           error={error}
           phase={phase}
           onDismiss={() => setError(null)}
@@ -715,26 +720,34 @@ export function App() {
           workspace={doc}
           allEntries={allDesktopEntries}
           assetUrl={resolveIconAssetUrl}
+          consumeSuppressedClick={drag.consumeSuppressedClick}
+          dragUiState={drag.dragUiState}
           iconLayout={visibleIconLayout}
           entries={filteredEntries}
-          externalDragPreview={externalDesktopDragPreview}
-          externalDragState={drag.desktopDrag}
           keyboardSelectedKey={containerView ? null : activeKeyboardEntryKey}
-          openContainer={drag.activeDropContainer()}
           phase={phase}
           search={search}
           onAdd={itemEditor.openAdd}
           onOpen={openDesktopEntry}
           onContextMenu={setContextMenu}
-          onLayoutCommit={patches => void mutations.saveDesktopLayouts(patches)}
-          onDragCancel={drag.handleDesktopDragCancel}
-          onDragEnd={drag.handleDesktopDragEnd}
-          onDragMove={drag.handleDesktopDragMove}
-          onDragStart={drag.handleDesktopDragStart}
+          onTilePointerDown={drag.handleDesktopTilePointerDown}
           onReady={drag.handleDesktopGridReady}
         />
 
-        <DesktopDragHint containerExtractDrag={drag.containerExtractDrag} drag={drag.desktopDrag} />
+        <DesktopDragHint dragUiState={drag.dragUiState} />
+
+        {drag.dragUiState ? (
+          <DragPortalCard
+            activeVisualSurface={drag.dragUiState.activeVisualSurface}
+            assetUrl={resolveIconAssetUrl}
+            cardRef={drag.portalCardRef}
+            containerMetrics={drag.containerMetrics}
+            desktopMetrics={desktopMetrics}
+            entity={drag.dragUiState.entity}
+            latestPositionRef={drag.latestCardPosRef}
+            workspace={doc}
+          />
+        ) : null}
 
         <CollectionContextMenu
           onMetadata={setMetadataIntent}
@@ -845,48 +858,25 @@ export function App() {
 
         <ContainerOverlay
           assetUrl={resolveIconAssetUrl}
-          closeDisabled={Boolean(drag.containerExtractDrag)}
-          container={containerView}
-          dropTargetActive={isContainerDropTargetActive(drag.desktopDrag, containerView)}
+          closeDisabled={drag.isDragging}
+          consumeSuppressedClick={drag.consumeSuppressedClick}
+          container={activeOverlayContainer}
+          dragUiState={drag.dragUiState}
+          dropTargetActive={overlayDropTargetActive}
           doc={doc}
-          keyboardSelectedItemId={containerView ? activeKeyboardEntryKey : null}
+          hiddenItemId={overlayHiddenItemId}
+          keyboardSelectedItemId={containerView && !drag.hoverOpenedContainer ? activeKeyboardEntryKey : null}
+          shouldIgnoreBackdropClick={drag.shouldIgnoreOverlayBackdropClick}
           onClose={() => { setKeyboardSelection(null); setContainerView(null) }}
           onDismissContextMenu={closeContextMenu}
           onGridReady={drag.handleContainerGridReady}
-          onItemDragCancel={drag.handleContainerItemDragCancel}
-          onItemDragEnd={drag.handleContainerItemDragEnd}
-          onItemDragMove={drag.handleContainerItemDragMove}
-          onItemDragStart={drag.handleContainerItemDragStart}
-          onLayoutCommit={patches => containerView ? void mutations.placeContainerItems(containerView.id, null, patches) : undefined}
+          onItemPointerDown={drag.handleContainerTilePointerDown}
           onBlankContextMenu={(container, x, y) => openContainerBlankContextMenu(container, x, y)}
-          onContextMenu={(item, x, y) => openContainerItemContextMenu(containerView, item, x, y)}
+          onContextMenu={(item, x, y) => openContainerItemContextMenu(activeOverlayContainer, item, x, y)}
           onOpenItem={item => void mutations.openItem(item)}
           onRemoveItem={item => void mutations.saveItemContainer([item.id], '')}
           onRename={(container, name) => mutations.renameContainer(container, name)}
-          softClosed={containerSoftClosed}
-        />
-
-        <ContainerOverlay
-          assetUrl={resolveIconAssetUrl}
-          closeDisabled={Boolean(drag.containerExtractDrag)}
-          container={containerDropView}
-          dropTargetActive={isContainerDropTargetActive(drag.desktopDrag, containerDropView)}
-          doc={doc}
-          hiddenItemId={dropContainerHiddenItemId}
-          onClose={() => setContainerDropViewState(null)}
-          onDismissContextMenu={closeContextMenu}
-          onGridReady={drag.handleContainerGridReady}
-          onItemDragCancel={undefined}
-          onItemDragEnd={undefined}
-          onItemDragMove={undefined}
-          onItemDragStart={undefined}
-          onLayoutCommit={patches => containerDropView ? void mutations.placeContainerItems(containerDropView.id, null, patches) : undefined}
-          onBlankContextMenu={(container, x, y) => openContainerBlankContextMenu(container, x, y)}
-          onContextMenu={(item, x, y) => openContainerItemContextMenu(containerDropView, item, x, y)}
-          onOpenItem={item => void mutations.openItem(item)}
-          onRemoveItem={item => void mutations.saveItemContainer([item.id], '')}
-          onRename={(container, name) => mutations.renameContainer(container, name)}
-          softClosed={false}
+          softClosed={overlaySoftClosed}
         />
 
         <ConfirmDialog

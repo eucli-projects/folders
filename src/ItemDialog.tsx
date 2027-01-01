@@ -12,13 +12,11 @@ import {
   Select,
   Stack,
   TextField,
-  ToggleButton,
-  ToggleButtonGroup,
   Typography,
-  alpha,
 } from '@mui/material'
-import { TARGET_KIND_DEFINITIONS, targetKindDefinition, type CategoryDefinition } from './categoryRegistry'
+import { targetKindDefinition, type CategoryDefinition } from './categoryRegistry'
 import { IconAppearancePanel } from './DesktopDialogs'
+import { TargetKindSelector } from './TargetKindSelector'
 import type {
   CategoryWorkspaceView,
   CollectionItem,
@@ -37,6 +35,7 @@ type Props = {
   form: CollectionItemFormState
   iconLoading: boolean
   saving: boolean
+  targetKindOrder: readonly CollectionTargetKind[]
   webIconDiscovery: WebIconDiscoveryProgress
   onChangeIconDraft(icon: DesktopIcon | null): void
   onChange(form: CollectionItemFormState): void
@@ -48,6 +47,7 @@ type Props = {
   onPickTarget(): void
   onResetIcon(): void
   onSave(): void
+  onSaveTargetKindOrder(nextOrder: CollectionTargetKind[]): void
   onSelectIconCandidate(candidate: IconAppearanceCandidate): void
   onTargetBlur(): void
 }
@@ -75,38 +75,23 @@ export function ItemDialog(props: Props): React.ReactNode {
             </Typography>
           </Box>
           {supportsMultipleTargetKinds ? (
-            <Stack spacing={0.75}>
-              <Typography variant="caption" color="text.secondary">收藏类型</Typography>
-              <ToggleButtonGroup
-                exclusive
-                size="small"
-                disabled={props.saving}
-                value={props.form.targetKind}
-                onChange={(_, value: CollectionTargetKind | null) => {
-                  if (value && props.category.allowedTargetKinds.includes(value)) {
-                    props.onChange({ ...props.form, targetKind: value })
-                  }
-                }}
-                aria-label="收藏类型"
-                sx={theme => ({
-                  alignSelf: 'flex-start',
-                  bgcolor: alpha(theme.palette.primary.main, 0.06),
-                  borderRadius: 2.5,
-                  p: 0.35,
-                  '& .MuiToggleButton-root': { border: 0, borderRadius: 2, px: 1.5, fontWeight: 800 },
-                })}
-              >
-                {TARGET_KIND_DEFINITIONS.filter(kind => props.category.allowedTargetKinds.includes(kind.id)).map(kind => {
-                  const KindIcon = kind.icon
-                  return (
-                    <ToggleButton key={kind.id} value={kind.id} aria-label={kind.label}>
-                      <KindIcon fontSize="small" sx={{ mr: 0.6 }} />
-                      {kind.label}
-                    </ToggleButton>
-                  )
-                })}
-              </ToggleButtonGroup>
-            </Stack>
+            <TargetKindSelector
+              allowedTargetKinds={props.category.allowedTargetKinds}
+              disabled={props.saving}
+              order={props.targetKindOrder}
+              value={props.form.targetKind}
+              onChange={nextKind => {
+                if (props.category.allowedTargetKinds.includes(nextKind)) {
+                  props.onChange({ ...props.form, targetKind: nextKind })
+                }
+              }}
+              onReorder={nextOrder => {
+                props.onSaveTargetKindOrder(nextOrder)
+                if (!props.editing?.id && !props.form.target.trim() && nextOrder[0] && nextOrder[0] !== props.targetKindOrder[0]) {
+                  props.onChange({ ...props.form, targetKind: nextOrder[0] })
+                }
+              }}
+            />
           ) : null}
           <TextField
             label="名称"

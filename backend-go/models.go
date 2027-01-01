@@ -186,12 +186,14 @@ type foldersUIState struct {
 	ActiveCategoryID  string            `json:"activeCategoryId"`
 	GroupIDByCategory map[string]string `json:"groupIdByCategory"`
 	KeyboardNavOrigin string            `json:"keyboardNavOrigin,omitempty"`
+	TargetKindOrder   []string          `json:"targetKindOrder,omitempty"`
 }
 
 type foldersUIStateInput struct {
 	ActiveCategoryID  *string            `json:"activeCategoryId"`
 	GroupIDByCategory *map[string]string `json:"groupIdByCategory"`
 	KeyboardNavOrigin *string            `json:"keyboardNavOrigin"`
+	TargetKindOrder   *[]string          `json:"targetKindOrder"`
 }
 
 type categoryWorkspace struct {

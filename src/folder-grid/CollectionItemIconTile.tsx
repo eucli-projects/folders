@@ -63,9 +63,9 @@ export function CollectionItemIconTile(props: Props): React.ReactNode {
         transform: props.dragging
           ? 'scale(1.06)'
           : isMergeTarget
-            ? 'scale(1.06)'
+            ? 'scale(1.04)'
             : isSwapTarget
-              ? 'scale(0.95)'
+              ? 'scale(0.96)'
               : 'scale(1)',
         '&:hover .collection-icon-action, &:focus-within .collection-icon-action': { opacity: 1, transform: 'translateY(0) scale(1)' },
       }}
@@ -85,36 +85,32 @@ export function CollectionItemIconTile(props: Props): React.ReactNode {
           justifyContent: 'flex-start',
           alignItems: 'center',
           gap: isDesktop ? 0.9 : 1,
-          borderRadius: isDesktop ? 4 : 5,
+          borderRadius: isDesktop ? '16px' : '20px',
           color: 'inherit',
           textAlign: 'center',
           bgcolor: isMergeTarget
-            ? 'rgba(246, 249, 250, 0.32)'
+            ? 'rgba(59, 130, 246, 0.22)'
             : isSwapTarget
-              ? (isDesktop ? 'rgba(255, 255, 255, 0.14)' : 'rgba(37, 99, 235, 0.08)')
+              ? (isDesktop ? 'rgba(255, 255, 255, 0.16)' : 'rgba(37, 99, 235, 0.08)')
               : props.selected
                 ? (isDesktop ? 'rgba(37, 99, 235, 0.28)' : 'rgba(37, 99, 235, 0.12)')
                 : 'transparent',
-          outline: isMergeTarget
-            ? '2.5px solid rgba(147, 197, 253, 0.98)'
-            : isSwapTarget
-              ? (isDesktop ? '2px solid rgba(255, 255, 255, 0.72)' : '2px solid rgba(37, 99, 235, 0.55)')
-              : props.selected
-                ? (isDesktop ? '2px solid rgba(255, 255, 255, 0.96)' : '2px solid rgba(37, 99, 235, 0.92)')
-                : 'none',
-          outlineOffset: isMergeTarget || isSwapTarget || props.selected ? (isDesktop ? 2 : 3) : 0,
+          outline: props.selected && !isMergeTarget && !isSwapTarget
+            ? (isDesktop ? '2px solid rgba(255, 255, 255, 0.96)' : '2px solid rgba(37, 99, 235, 0.92)')
+            : 'none',
+          outlineOffset: props.selected && !isMergeTarget && !isSwapTarget ? (isDesktop ? 2 : 3) : 0,
           boxShadow: isMergeTarget
-            ? '0 0 0 7px rgba(59, 130, 246, 0.34), 0 18px 38px rgba(37, 99, 235, 0.3)'
+            ? 'inset 0 0 0 2px rgba(147, 197, 253, 0.92), 0 14px 30px rgba(37, 99, 235, 0.24)'
             : isSwapTarget
               ? (isDesktop
-                  ? '0 0 0 4px rgba(59, 130, 246, 0.22), 0 12px 24px rgba(15, 23, 42, 0.22)'
-                  : '0 0 0 4px rgba(37, 99, 235, 0.16)')
+                  ? 'inset 0 0 0 1.5px rgba(255, 255, 255, 0.42), 0 8px 20px rgba(15, 23, 42, 0.16)'
+                  : 'inset 0 0 0 1.5px rgba(37, 99, 235, 0.34)')
               : props.selected
                 ? (isDesktop
                     ? '0 0 0 5px rgba(37, 99, 235, 0.52), 0 14px 30px rgba(15, 23, 42, 0.28)'
                     : '0 0 0 5px rgba(37, 99, 235, 0.22), 0 12px 24px rgba(37, 99, 235, 0.16)')
                 : 'none',
-          backdropFilter: (isMergeTarget || isSwapTarget || props.selected) && isDesktop ? 'blur(10px)' : undefined,
+          backdropFilter: (isMergeTarget || isSwapTarget || props.selected) && isDesktop ? 'blur(8px)' : undefined,
           transition: 'background-color .14s ease, box-shadow .14s ease, outline-color .14s ease',
           '& .desktop-grid-icon-surface': props.selected ? {
             transform: 'translateY(-3px) scale(1.03)',

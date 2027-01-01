@@ -14,6 +14,7 @@ import {
   getFolderGridCanvasHeight,
   getFolderGridColumnCount,
   getFolderGridPixelRect,
+  getFolderGridTrackWidth,
   type FolderGridLayoutSource,
 } from './layout'
 import type { DesktopGridApi, UnifiedDragUiState } from './useUnifiedDesktopDrag'
@@ -86,17 +87,18 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
   )
   const metrics = React.useMemo(() => createFolderGridMetrics(props.iconLayout), [props.iconLayout])
 
+  const [measureNode, setMeasureNode] = React.useState<HTMLDivElement | null>(null)
   const [gridNode, setGridNode] = React.useState<HTMLDivElement | null>(null)
   const [containerWidth, setContainerWidth] = React.useState(0)
   const viewportRef = React.useRef<HTMLDivElement | null>(null)
 
   React.useLayoutEffect(() => {
-    if (!gridNode) {
+    if (!measureNode) {
       setContainerWidth(0)
       return undefined
     }
     const updateWidth = () => setContainerWidth(prev => {
-      const next = Math.max(0, gridNode.clientWidth)
+      const next = Math.max(0, measureNode.clientWidth)
       return prev === next ? prev : next
     })
     updateWidth()
@@ -105,11 +107,12 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
       return () => window.removeEventListener('resize', updateWidth)
     }
     const observer = new ResizeObserver(updateWidth)
-    observer.observe(gridNode)
+    observer.observe(measureNode)
     return () => observer.disconnect()
-  }, [gridNode])
+  }, [measureNode])
 
   const columnCount = React.useMemo(() => getFolderGridColumnCount(containerWidth, metrics), [containerWidth, metrics])
+  const trackWidth = React.useMemo(() => getFolderGridTrackWidth(columnCount, metrics), [columnCount, metrics])
   const baseLayouts = React.useMemo(() => buildFolderGridLayoutMap(layoutItems, columnCount), [columnCount, layoutItems])
 
   React.useLayoutEffect(() => {
@@ -185,13 +188,16 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
       viewportSx={{ px: { xs: 1, sm: 1.5 }, pb: { xs: 1.5, sm: 2 }, pt: 1 }}
       onContextMenu={openDesktopContextMenu}
     >
-      <Box
-        ref={setGridNode}
-        sx={{
-          position: 'relative',
-          minHeight: canvasHeight,
-        }}
-      >
+      <Box ref={setMeasureNode} sx={{ width: '100%' }}>
+        <Box
+          ref={setGridNode}
+          sx={{
+            position: 'relative',
+            width: containerWidth > 0 ? Math.min(containerWidth, trackWidth) : '100%',
+            mx: 'auto',
+            minHeight: canvasHeight,
+          }}
+        >
         {emptyCellIndicatorRect ? (
           <Box
             aria-hidden="true"
@@ -212,12 +218,11 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
           >
             <Box
               sx={{
-                width: Math.max(metrics.iconSize + 18, Math.round(metrics.itemWidth * 0.78)),
-                height: Math.max(metrics.iconSize + 18, Math.round(metrics.itemHeight * 0.78)),
-                borderRadius: `${Math.max(metrics.iconRadius + 6, 22)}px`,
-                bgcolor: 'rgba(59, 130, 246, 0.16)',
-                border: '2px dashed rgba(147, 197, 253, 0.88)',
-                boxShadow: '0 0 28px rgba(59, 130, 246, 0.28), inset 0 0 16px rgba(191, 219, 254, 0.18)',
+                width: '100%',
+                height: '100%',
+                borderRadius: '16px',
+                bgcolor: 'rgba(59, 130, 246, 0.14)',
+                boxShadow: 'inset 0 0 0 2px rgba(147, 197, 253, 0.62)',
                 backdropFilter: 'blur(6px)',
               }}
             />
@@ -302,6 +307,7 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
             </Box>
           )
         })}
+        </Box>
       </Box>
     </ScrollArea>
   )

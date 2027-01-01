@@ -94,6 +94,7 @@ export type ViewCategoryDefinition = CategoryDefinition
 
 export const ALL_CATEGORY_ID = 'all' as const
 export const ALL_VIEW_CATEGORY_ID = ALL_CATEGORY_ID
+export const DEFAULT_TARGET_KIND_ORDER: CollectionTargetKind[] = ['url', 'folder', 'file']
 
 export const CATEGORY_DEFINITIONS: CategoryDefinition[] = [
   {
@@ -104,7 +105,7 @@ export const CATEGORY_DEFINITIONS: CategoryDefinition[] = [
     emptyTitle: '暂无全部收藏',
     emptyDescription: '可以直接新增文件夹、网址或文件，也可以点击顶部“选择图标”从其他分类快速导入。',
     icon: AppsRoundedIcon,
-    allowedTargetKinds: ['folder', 'url', 'file'],
+    allowedTargetKinds: DEFAULT_TARGET_KIND_ORDER,
     supportsImportFromOtherCategories: true,
     supportsWebMetadataBatch: true,
   },
@@ -171,6 +172,44 @@ export function viewCategoryDefinition(id: CollectionCategoryId): CategoryDefini
 
 export function categoryAllowsTargetKind(categoryId: CollectionCategoryId, targetKind: CollectionTargetKind): boolean {
   return categoryDefinition(categoryId).allowedTargetKinds.includes(targetKind)
+}
+
+export function normalizeTargetKindOrder(raw?: readonly string[] | null): CollectionTargetKind[] {
+  if (!Array.isArray(raw) || raw.length !== DEFAULT_TARGET_KIND_ORDER.length) {
+    return [...DEFAULT_TARGET_KIND_ORDER]
+  }
+  const seen = new Set<CollectionTargetKind>()
+  const normalized: CollectionTargetKind[] = []
+  for (const entry of raw) {
+    const kind = String(entry || '').trim().toLowerCase() as CollectionTargetKind
+    if (!TARGET_KIND_BY_ID.has(kind) || seen.has(kind)) {
+      return [...DEFAULT_TARGET_KIND_ORDER]
+    }
+    seen.add(kind)
+    normalized.push(kind)
+  }
+  return normalized
+}
+
+export function orderedTargetKindDefinitions(
+  allowedTargetKinds: readonly CollectionTargetKind[],
+  order?: readonly CollectionTargetKind[] | null,
+): TargetKindDefinition[] {
+  const allowedSet = new Set<CollectionTargetKind>(allowedTargetKinds)
+  const ordered = normalizeTargetKindOrder(order).filter(kind => allowedSet.has(kind))
+  for (const kind of allowedTargetKinds) {
+    if (!ordered.includes(kind)) ordered.push(kind)
+  }
+  return ordered.map(kind => targetKindDefinition(kind))
+}
+
+export function resolveDefaultTargetKind(
+  allowedTargetKinds: readonly CollectionTargetKind[],
+  order?: readonly CollectionTargetKind[] | null,
+): CollectionTargetKind {
+  const defs = orderedTargetKindDefinitions(allowedTargetKinds, order)
+  if (!defs.length) throw new Error('allowed target kinds must not be empty')
+  return defs[0].id
 }
 
 export function orderedViewCategoryDefinitions(order: CollectionCategoryId[]): CategoryDefinition[] {

@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { targetKindDefinition, type CategoryDefinition } from './categoryRegistry'
+import { resolveDefaultTargetKind, targetKindDefinition, type CategoryDefinition } from './categoryRegistry'
 import { clipboardImageDataUrlFromClipboard } from './clipboardImage'
 import type { ToastCenter } from './feedback/center'
 import { groupIdForPage } from './groupMembership'
@@ -23,6 +23,7 @@ import type {
   CollectionContainer,
   CollectionItem,
   CollectionItemFormState,
+  CollectionTargetKind,
   DesktopAsset,
   DesktopIcon,
   DirectClient,
@@ -53,6 +54,7 @@ type UseItemEditorOptions = {
   doc: CategoryWorkspaceView
   groupId: string
   activeCategory: CategoryDefinition
+  targetKindOrder: readonly CollectionTargetKind[]
   toast: ToastCenter
   requestParams(params?: Record<string, unknown>): Record<string, unknown>
   applyWorkspace(nextDoc: CategoryWorkspaceView): void
@@ -70,6 +72,7 @@ export function useItemEditor(options: UseItemEditorOptions) {
     doc,
     groupId,
     activeCategory,
+    targetKindOrder,
     toast,
     requestParams,
     applyWorkspace,
@@ -153,7 +156,7 @@ export function useItemEditor(options: UseItemEditorOptions) {
     setItemIconLoading(false)
     try {
       const target = resolveTarget()
-      const defaultKind = activeCategory.allowedTargetKinds[0]
+      const defaultKind = resolveDefaultTargetKind(activeCategory.allowedTargetKinds, targetKindOrder)
       setEditing(itemTemplate(defaultKind, target.groupId, target.containerId))
       setForm(createEmptyItemForm(target.groupId, defaultKind))
     } catch (e) {

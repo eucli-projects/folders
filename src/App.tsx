@@ -12,7 +12,7 @@ import { DesktopWallpaper } from './DesktopWallpaper'
 import { ImportItemsDialog, importTargetSignature } from './ImportItemsDialog'
 import { ItemDialog } from './ItemDialog'
 import { createDirectClient, getTauriWindowSafe, isTauriRuntime } from './backendClient'
-import { categoryDefinition, itemTargetValue, orderedViewCategoryDefinitions } from './categoryRegistry'
+import { DEFAULT_TARGET_KIND_ORDER, categoryDefinition, itemTargetValue, normalizeTargetKindOrder, orderedViewCategoryDefinitions } from './categoryRegistry'
 import { clipboardImageDataUrlFromPasteEvent } from './clipboardImage'
 import type { ClipboardPathInspection } from './clipboardTextTarget'
 import { wallpaperDeckFromWorkspace, wallpaperDeckWithWorkspace } from './desktopWallpaperDeck'
@@ -33,6 +33,7 @@ import type {
   CollectionCategoryId,
   CollectionContainer,
   CollectionItem,
+  CollectionTargetKind,
   CollectionsHealth,
   ContextMenuState,
   DataDirStatus,
@@ -105,6 +106,7 @@ export function App() {
   const [search, setSearch] = React.useState('')
   const [groupId, setGroupId] = React.useState(resolveGroupSelection(DEFAULT_WORKSPACE_VIEW, DEFAULT_GROUP_ID))
   const [keyboardNavOrigin, setKeyboardNavOrigin] = React.useState<KeyboardNavOrigin>(DEFAULT_KEYBOARD_NAV_ORIGIN)
+  const [targetKindOrder, setTargetKindOrder] = React.useState<CollectionTargetKind[]>(() => [...DEFAULT_TARGET_KIND_ORDER])
   const [keyboardSelection, setKeyboardSelection] = React.useState<KeyboardGridSelection>(null)
   const [settingsOpen, setSettingsOpen] = React.useState(false)
   const [metadataIntent, setMetadataIntent] = React.useState<MetadataIntent>(null)
@@ -189,6 +191,7 @@ export function App() {
         ...(patch.groupSelections || {}),
       },
       keyboardNavOrigin: patch.keyboardNavOrigin ?? current.keyboardNavOrigin,
+      targetKindOrder: patch.targetKindOrder ?? current.targetKindOrder,
     }
     uiStateRef.current = nextUIState
     if (!targetClient) return Promise.resolve(null)
@@ -199,12 +202,15 @@ export function App() {
         const saved = await targetClient.request<FoldersUiState>('collections.ui-state.save', { uiState: nextUIState })
         if (saveSeq === uiStateSaveSeqRef.current) {
           const normalizedOrigin = normalizeKeyboardNavOrigin(saved.keyboardNavOrigin)
+          const normalizedTargetOrder = normalizeTargetKindOrder(saved.targetKindOrder)
           uiStateRef.current = {
             activeCategoryId: saved.activeCategoryId,
             groupIdByCategory: { ...saved.groupIdByCategory },
             keyboardNavOrigin: normalizedOrigin,
+            targetKindOrder: normalizedTargetOrder,
           }
           setKeyboardNavOrigin(normalizedOrigin)
+          setTargetKindOrder(normalizedTargetOrder)
         }
         return saved
       } catch (e) {
@@ -226,13 +232,16 @@ export function App() {
     setDoc(nextDoc)
     setContainerView(view => view ? nextDoc.containers.find(c => c.id === view.id) ?? null : null)
     const serverOrigin = normalizeKeyboardNavOrigin(nextDoc.uiState.keyboardNavOrigin)
+    const serverTargetOrder = normalizeTargetKindOrder(nextDoc.uiState.targetKindOrder)
     if (uiStatePendingSavesRef.current === 0) {
       uiStateRef.current = {
         activeCategoryId: activeCategoryIdRef.current,
         groupIdByCategory: { ...nextDoc.uiState.groupIdByCategory },
         keyboardNavOrigin: serverOrigin,
+        targetKindOrder: serverTargetOrder,
       }
       setKeyboardNavOrigin(serverOrigin)
+      setTargetKindOrder(serverTargetOrder)
     }
     const resolvedGroupId = resolveGroupSelection(nextDoc, groupIdRef.current)
     warmWorkspaceIcons(clientRef.current, nextDoc, resolvedGroupId)
@@ -276,6 +285,7 @@ export function App() {
     doc,
     groupId,
     activeCategory,
+    targetKindOrder,
     toast,
     requestParams,
     applyWorkspace,
@@ -353,6 +363,21 @@ export function App() {
       uiStateRef.current = { ...uiStateRef.current, keyboardNavOrigin: previousOrigin }
       setKeyboardNavOrigin(previousOrigin)
       showToast(errorMessage(e, '保存键盘选中起始位置失败'), 'error')
+    }
+  }, [persistUIState, showToast])
+
+  const saveTargetKindOrder = React.useCallback(async (nextOrder: CollectionTargetKind[]) => {
+    const normalized = normalizeTargetKindOrder(nextOrder)
+    const previousOrder = normalizeTargetKindOrder(uiStateRef.current.targetKindOrder)
+    setTargetKindOrder(normalized)
+    if (!clientRef.current) return
+    try {
+      const saved = await persistUIState({ targetKindOrder: normalized }, { rethrow: true })
+      if (saved) setTargetKindOrder(normalizeTargetKindOrder(saved.targetKindOrder))
+    } catch (e) {
+      uiStateRef.current = { ...uiStateRef.current, targetKindOrder: previousOrder }
+      setTargetKindOrder(previousOrder)
+      showToast(errorMessage(e, '保存默认收藏类型顺序失败'), 'error')
     }
   }, [persistUIState, showToast])
 
@@ -443,6 +468,7 @@ export function App() {
       const initialUIState = await nextClient.request<FoldersUiState>('collections.ui-state.get')
       const initialCategoryId = initialUIState.activeCategoryId
       const initialKeyboardNavOrigin = normalizeKeyboardNavOrigin(initialUIState.keyboardNavOrigin)
+      const initialTargetKindOrder = normalizeTargetKindOrder(initialUIState.targetKindOrder)
       const nextDoc = await nextClient.request<CategoryWorkspaceView>('collections.category.get', { categoryId: initialCategoryId })
       const initialGroupId = resolveGroupSelection(nextDoc, initialUIState.groupIdByCategory[initialCategoryId] ?? '')
       warmWorkspaceIcons(nextClient, nextDoc, initialGroupId)
@@ -458,8 +484,9 @@ export function App() {
           [initialCategoryId]: initialGroupId,
         },
         keyboardNavOrigin: initialKeyboardNavOrigin,
+        targetKindOrder: initialTargetKindOrder,
       }
-      setClient(nextClient); setActiveCategoryId(initialCategoryId); setKeyboardNavOrigin(initialKeyboardNavOrigin); setKeyboardSelection(null); setDoc(nextDoc); setGroupId(initialGroupId); setWallpaperDeck(wallpaperDeckFromWorkspace(nextDoc)); setPhase('ready'); await refreshStatus(); void refreshWallpaperDeck(nextClient)
+      setClient(nextClient); setActiveCategoryId(initialCategoryId); setKeyboardNavOrigin(initialKeyboardNavOrigin); setTargetKindOrder(initialTargetKindOrder); setKeyboardSelection(null); setDoc(nextDoc); setGroupId(initialGroupId); setWallpaperDeck(wallpaperDeckFromWorkspace(nextDoc)); setPhase('ready'); await refreshStatus(); void refreshWallpaperDeck(nextClient)
     } catch (e) {
       setPhase('failed'); setError(errorMessage(e, '启动收藏集后台失败')); await refreshStatus()
     } finally { setLifecycleBusy(false) }
@@ -779,6 +806,7 @@ export function App() {
           form={itemEditor.form}
           iconLoading={itemEditor.itemIconLoading}
           saving={itemEditor.itemSaving}
+          targetKindOrder={targetKindOrder}
           webIconDiscovery={itemEditor.webIconDiscovery.progress}
           assetUrl={resolveIconAssetUrl}
           onChange={itemEditor.updateItemForm}
@@ -791,6 +819,7 @@ export function App() {
           onPickTarget={() => void itemEditor.pickItemTarget()}
           onResetIcon={() => itemEditor.updateFormIconDraft(null)}
           onSave={() => void itemEditor.saveItem()}
+          onSaveTargetKindOrder={nextOrder => void saveTargetKindOrder(nextOrder)}
           onSelectIconCandidate={itemEditor.selectFormIconCandidate}
           onTargetBlur={itemEditor.handleItemTargetBlur}
         />

@@ -11,6 +11,7 @@ import {
   getFolderGridCanvasHeight,
   getFolderGridColumnCount,
   getFolderGridPixelRect,
+  getFolderGridTrackWidth,
   type FolderGridLayoutSource,
 } from './layout'
 import type { ContainerGridApi, ContainerGridPlacement, UnifiedDragUiState } from './useUnifiedDesktopDrag'
@@ -55,16 +56,17 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
   const itemById = React.useMemo(() => new Map(props.items.map(item => [item.id, item])), [props.items])
   const metrics = React.useMemo(() => createFolderGridMetrics(DEFAULT_CONTAINER_ICON_LAYOUT), [])
 
+  const [measureNode, setMeasureNode] = React.useState<HTMLDivElement | null>(null)
   const [gridNode, setGridNode] = React.useState<HTMLDivElement | null>(null)
   const [containerWidth, setContainerWidth] = React.useState(0)
 
   React.useLayoutEffect(() => {
-    if (!gridNode) {
+    if (!measureNode) {
       setContainerWidth(0)
       return undefined
     }
     const updateWidth = () => setContainerWidth(prev => {
-      const next = Math.max(0, gridNode.clientWidth)
+      const next = Math.max(0, measureNode.clientWidth)
       return prev === next ? prev : next
     })
     updateWidth()
@@ -73,11 +75,12 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
       return () => window.removeEventListener('resize', updateWidth)
     }
     const observer = new ResizeObserver(updateWidth)
-    observer.observe(gridNode)
+    observer.observe(measureNode)
     return () => observer.disconnect()
-  }, [gridNode])
+  }, [measureNode])
 
   const columnCount = React.useMemo(() => getFolderGridColumnCount(containerWidth, metrics), [containerWidth, metrics])
+  const trackWidth = React.useMemo(() => getFolderGridTrackWidth(columnCount, metrics), [columnCount, metrics])
   const baseLayouts = React.useMemo(() => buildFolderGridLayoutMap(layoutItems, columnCount), [columnCount, layoutItems])
 
   React.useLayoutEffect(() => {
@@ -135,16 +138,25 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
 
   return (
     <Box
-      ref={setGridNode}
+      ref={setMeasureNode}
       sx={{
-        position: 'relative',
+        width: '100%',
         minHeight: Math.max(canvasHeight, 230),
-        outline: props.dropTargetActive ? '2px solid rgba(37, 99, 235, 0.38)' : '0 solid transparent',
+        outline: props.dropTargetActive ? '2px solid rgba(37, 99, 235, 0.32)' : '0 solid transparent',
         outlineOffset: 10,
-        borderRadius: 8,
+        borderRadius: '28px',
         transition: 'outline-color .18s ease, outline-width .18s ease',
       }}
     >
+      <Box
+        ref={setGridNode}
+        sx={{
+          position: 'relative',
+          width: containerWidth > 0 ? Math.min(containerWidth, trackWidth) : '100%',
+          mx: 'auto',
+          minHeight: Math.max(canvasHeight, 230),
+        }}
+      >
       {emptyCellIndicatorRect ? (
         <Box
           aria-hidden="true"
@@ -165,12 +177,11 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
         >
           <Box
             sx={{
-              width: Math.round(metrics.itemWidth * 0.78),
-              height: Math.round(metrics.itemHeight * 0.78),
-              borderRadius: `${Math.max(metrics.iconRadius + 6, 26)}px`,
-              bgcolor: 'rgba(37, 99, 235, 0.1)',
-              border: '2px dashed rgba(37, 99, 235, 0.56)',
-              boxShadow: '0 0 24px rgba(37, 99, 235, 0.16)',
+              width: '100%',
+              height: '100%',
+              borderRadius: '20px',
+              bgcolor: 'rgba(37, 99, 235, 0.09)',
+              boxShadow: 'inset 0 0 0 2px rgba(37, 99, 235, 0.34)',
             }}
           />
         </Box>
@@ -250,6 +261,7 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
           </Box>
         )
       })}
+      </Box>
     </Box>
   )
 }

@@ -146,6 +146,7 @@ export type FoldersUiState = {
   activeCategoryId: CollectionCategoryId
   groupIdByCategory: Record<CollectionCategoryId, string>
   keyboardNavOrigin?: KeyboardNavOrigin
+  targetKindOrder?: CollectionTargetKind[]
 }
 
 export type CollectionsDoc = {

@@ -70,9 +70,9 @@ export function DesktopGridIcon(props: Props): React.ReactNode {
         transform: props.dragging
           ? 'scale(1.06)'
           : isFolderAccept
-            ? 'scale(1.07)'
+            ? 'scale(1.05)'
             : isSwapTarget
-              ? 'scale(0.95)'
+              ? 'scale(0.96)'
               : 'scale(1)',
         filter: props.dragging ? `drop-shadow(${DESKTOP_ICON_DRAG_SHADOW})` : 'none',
       }}
@@ -92,28 +92,24 @@ export function DesktopGridIcon(props: Props): React.ReactNode {
           justifyContent: 'flex-start',
           alignItems: 'center',
           gap: 0.9,
-          borderRadius: 4,
+          borderRadius: '16px',
           color: 'inherit',
           textAlign: 'center',
           bgcolor: isFolderAccept
-            ? 'rgba(37, 99, 235, 0.22)'
+            ? 'rgba(59, 130, 246, 0.20)'
             : isSwapTarget
-              ? 'rgba(255, 255, 255, 0.14)'
+              ? 'rgba(255, 255, 255, 0.16)'
               : props.selected
                 ? 'rgba(37, 99, 235, 0.28)'
                 : 'transparent',
-          outline: isFolderAccept
-            ? '2.5px solid rgba(96, 165, 250, 0.98)'
-            : isSwapTarget
-              ? '2px solid rgba(255, 255, 255, 0.72)'
-              : props.selected
-                ? '2px solid rgba(255, 255, 255, 0.96)'
-                : 'none',
-          outlineOffset: isFolderAccept || isSwapTarget || props.selected ? 2 : 0,
+          outline: props.selected && !isFolderAccept && !isSwapTarget
+            ? '2px solid rgba(255, 255, 255, 0.96)'
+            : 'none',
+          outlineOffset: props.selected && !isFolderAccept && !isSwapTarget ? 2 : 0,
           boxShadow: isFolderAccept
-            ? '0 0 0 6px rgba(59, 130, 246, 0.34), 0 18px 36px rgba(37, 99, 235, 0.28)'
+            ? 'inset 0 0 0 2px rgba(96, 165, 250, 0.92), 0 16px 34px rgba(37, 99, 235, 0.26)'
             : isSwapTarget
-              ? '0 0 0 4px rgba(59, 130, 246, 0.22), 0 12px 24px rgba(15, 23, 42, 0.22)'
+              ? 'inset 0 0 0 1.5px rgba(255, 255, 255, 0.42), 0 8px 20px rgba(15, 23, 42, 0.16)'
               : props.selected
                 ? '0 0 0 5px rgba(37, 99, 235, 0.52), 0 14px 30px rgba(15, 23, 42, 0.28)'
                 : 'none',

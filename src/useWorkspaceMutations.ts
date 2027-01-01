@@ -21,6 +21,7 @@ import type {
   CollectionContainer,
   CollectionGroup,
   CollectionItem,
+  CollectionTargetKind,
   ConfirmState,
   ContainerFormState,
   DesktopAsset,
@@ -52,6 +53,7 @@ export type UIStatePatch = {
   activeCategoryId?: CollectionCategoryId
   groupSelections?: Partial<Record<CollectionCategoryId, string>>
   keyboardNavOrigin?: KeyboardNavOrigin
+  targetKindOrder?: CollectionTargetKind[]
 }
 
 function reorderWallpaperDeckCategories(categories: CategoryWallpaperEntry[], categoryOrder: CollectionCategoryId[]): CategoryWallpaperEntry[] {

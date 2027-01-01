@@ -30,6 +30,7 @@ import {
 import { createCdpPage } from './cdp-page.mjs'
 import { verifyCategoryMemoryAndAllEdit } from './category-memory-and-all-edit.mjs'
 import { verifyExternalGroups } from './external-groups.mjs'
+import { verifyFreeGridUnifiedDrag } from './free-grid-drag.mjs'
 import { verifyGroupDialogScroll } from './group-scroll.mjs'
 import { verifyIconPreloadOnGroupSwitch } from './icon-preload.mjs'
 import { verifyKeyboardNavigation, verifyKeyboardOriginPersisted } from './keyboard-nav.mjs'
@@ -444,6 +445,14 @@ async function runVerification(options) {
       reload: () => doReload('图标预加载重载后主界面就绪'),
     })
     log('批量二进制图标预加载与跨分组零请求秒切验收通过')
+
+    await verifyFreeGridUnifiedDrag({
+      driver,
+      steps: report.steps,
+      website,
+      reload: () => doReload('自由网格跨面拖拽重载后主界面就绪'),
+    })
+    log('自由网格空位定位、单格对调、Ctrl 合并、跨面拖出与停留展开松 Ctrl 落位持久化验收通过')
 
     mergeFailures(report, await collectWindowFailures(connection))
     report.consoleErrors.push(...diagnostics.consoleErrors)

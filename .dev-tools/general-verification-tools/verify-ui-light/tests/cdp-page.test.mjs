@@ -92,3 +92,25 @@ test('cdp-page: fill uses native Ctrl+A, Backspace, and Input.insertText and ver
   assert.equal(insertCall.params.text, '全部桌面已编辑')
   assert.equal(evalIndex, 2)
 })
+
+test('cdp-page: mouse helpers dispatch native CDP pointer drag events with modifiers', async () => {
+  const sent = []
+  const fakeConnection = {
+    async send(method, params) {
+      sent.push({ method, params })
+      return { result: {} }
+    },
+  }
+  const page = createCdpPage(fakeConnection)
+  await page.mouse.down(100, 120, { modifiers: 2 })
+  await page.mouse.move(260, 180, { buttons: 1, modifiers: 2 })
+  await page.mouse.up(260, 180, { modifiers: 0 })
+
+  assert.equal(sent.length, 3)
+  assert.equal(sent[0].params.type, 'mousePressed')
+  assert.equal(sent[0].params.modifiers, 2)
+  assert.equal(sent[1].params.type, 'mouseMoved')
+  assert.equal(sent[1].params.buttons, 1)
+  assert.equal(sent[2].params.type, 'mouseReleased')
+  assert.equal(sent[2].params.modifiers, 0)
+})

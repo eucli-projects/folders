@@ -1,55 +1,5 @@
 import type { DesktopGridLayoutPatch } from './folder-grid/desktopEntries'
-import type { DesktopGridDragModifiers } from './shared/desktop-grid/core/dragTypes'
-import type { CategoryWorkspace, CategoryWorkspaceView, CollectionContainer, CollectionItem } from './types'
-
-export type ContainerExtractDragMode = 'container' | 'desktop'
-
-export type ContainerExtractDragState = {
-  containerId: string
-  desktopDrag?: ContainerExtractDesktopDrag
-  item: CollectionItem
-  mode: ContainerExtractDragMode
-} | null
-
-export type ContainerExtractDesktopDrag = {
-  item: CollectionItem
-  clientX: number
-  clientY: number
-  offsetX: number
-  offsetY: number
-  modifiers: DesktopGridDragModifiers
-}
-
-type PointLike = {
-  clientX: number
-  clientY: number
-}
-
-type RectLike = {
-  left: number
-  right: number
-  top: number
-  bottom: number
-}
-
-export function resolveContainerExtractDragMode(point: PointLike, boundary: RectLike | null): ContainerExtractDragMode {
-  if (!boundary) return 'container'
-  return point.clientX < boundary.left || point.clientX > boundary.right || point.clientY < boundary.top || point.clientY > boundary.bottom ? 'desktop' : 'container'
-}
-
-export function resolveContainerExtractNextDragMode(currentMode: ContainerExtractDragMode | undefined, point: PointLike, boundary: RectLike | null): ContainerExtractDragMode {
-  if (currentMode === 'desktop') return 'desktop'
-  return resolveContainerExtractDragMode(point, boundary)
-}
-
-export function isContainerSoftClosedForExtractDrag(drag: ContainerExtractDragState, container: CollectionContainer | null): boolean {
-  return Boolean(drag && container && drag.containerId === container.id && drag.mode === 'desktop')
-}
-
-export function extractedItemIdForContainerView(drag: ContainerExtractDragState, container: CollectionContainer | null): string | undefined {
-  if (!drag || !container || drag.containerId !== container.id) return undefined
-  return drag.item.id
-}
+import type { CategoryWorkspace, CategoryWorkspaceView, CollectionItem } from './types'
 
 export function applyContainerItemDesktopExtraction(workspace: CategoryWorkspace, containerId: string, itemId: string, patches: DesktopGridLayoutPatch[]): CategoryWorkspace {
   const desktopPatchByKey = buildDesktopPatchMap(patches)

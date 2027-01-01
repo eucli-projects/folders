@@ -8,6 +8,7 @@ import type { FolderGridMetrics } from './iconLayout'
 import { DESKTOP_ICON_TITLE_SHADOW } from './desktopIconTokens'
 
 type CollectionItemIconTileVariant = 'desktop' | 'container'
+export type CollectionItemDragTargetState = 'swap' | 'merge' | null
 
 type Props = {
   action?: {
@@ -18,6 +19,7 @@ type Props = {
   }
   assetUrl?(assetId: string): string | null
   dragging: boolean
+  dragTargetState?: CollectionItemDragTargetState
   item: CollectionItem
   metrics: FolderGridMetrics
   selected?: boolean
@@ -30,6 +32,8 @@ type Props = {
 export function CollectionItemIconTile(props: Props): React.ReactNode {
   const target = itemTargetValue(props.item)
   const isDesktop = props.variant === 'desktop'
+  const isMergeTarget = props.dragTargetState === 'merge'
+  const isSwapTarget = props.dragTargetState === 'swap'
   const contentWidth = isDesktop ? props.metrics.contentWidth : Math.max(props.metrics.contentWidth, Math.round(props.metrics.itemWidth * 0.84))
   const iconSize = isDesktop ? props.metrics.iconSize : Math.max(props.metrics.iconSize, 76)
   const iconRadius = isDesktop ? props.metrics.iconRadius : Math.max(props.metrics.iconRadius, 22)
@@ -38,6 +42,7 @@ export function CollectionItemIconTile(props: Props): React.ReactNode {
 
   return (
     <Box
+      data-drag-target-state={props.dragTargetState || undefined}
       onContextMenu={event => {
         event.preventDefault()
         event.stopPropagation()
@@ -54,8 +59,14 @@ export function CollectionItemIconTile(props: Props): React.ReactNode {
         cursor: props.dragging ? 'grabbing' : 'grab',
         touchAction: 'none',
         userSelect: 'none',
-        transition: props.dragging ? 'none' : 'transform .16s ease, filter .16s ease',
-        transform: props.dragging ? 'scale(1.06)' : 'scale(1)',
+        transition: props.dragging ? 'none' : 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1), filter 160ms ease',
+        transform: props.dragging
+          ? 'scale(1.06)'
+          : isMergeTarget
+            ? 'scale(1.04)'
+            : isSwapTarget
+              ? 'scale(0.96)'
+              : 'scale(1)',
         '&:hover .collection-icon-action, &:focus-within .collection-icon-action': { opacity: 1, transform: 'translateY(0) scale(1)' },
       }}
     >
@@ -74,22 +85,32 @@ export function CollectionItemIconTile(props: Props): React.ReactNode {
           justifyContent: 'flex-start',
           alignItems: 'center',
           gap: isDesktop ? 0.9 : 1,
-          borderRadius: isDesktop ? 4 : 5,
+          borderRadius: isDesktop ? '16px' : '20px',
           color: 'inherit',
           textAlign: 'center',
-          bgcolor: props.selected
-            ? (isDesktop ? 'rgba(37, 99, 235, 0.28)' : 'rgba(37, 99, 235, 0.12)')
-            : 'transparent',
-          outline: props.selected
+          bgcolor: isMergeTarget
+            ? 'rgba(59, 130, 246, 0.22)'
+            : isSwapTarget
+              ? (isDesktop ? 'rgba(255, 255, 255, 0.16)' : 'rgba(37, 99, 235, 0.08)')
+              : props.selected
+                ? (isDesktop ? 'rgba(37, 99, 235, 0.28)' : 'rgba(37, 99, 235, 0.12)')
+                : 'transparent',
+          outline: props.selected && !isMergeTarget && !isSwapTarget
             ? (isDesktop ? '2px solid rgba(255, 255, 255, 0.96)' : '2px solid rgba(37, 99, 235, 0.92)')
             : 'none',
-          outlineOffset: props.selected ? (isDesktop ? 2 : 3) : 0,
-          boxShadow: props.selected
-            ? (isDesktop
-                ? '0 0 0 5px rgba(37, 99, 235, 0.52), 0 14px 30px rgba(15, 23, 42, 0.28)'
-                : '0 0 0 5px rgba(37, 99, 235, 0.22), 0 12px 24px rgba(37, 99, 235, 0.16)')
-            : 'none',
-          backdropFilter: props.selected && isDesktop ? 'blur(8px)' : undefined,
+          outlineOffset: props.selected && !isMergeTarget && !isSwapTarget ? (isDesktop ? 2 : 3) : 0,
+          boxShadow: isMergeTarget
+            ? 'inset 0 0 0 2px rgba(147, 197, 253, 0.92), 0 14px 30px rgba(37, 99, 235, 0.24)'
+            : isSwapTarget
+              ? (isDesktop
+                  ? 'inset 0 0 0 1.5px rgba(255, 255, 255, 0.42), 0 8px 20px rgba(15, 23, 42, 0.16)'
+                  : 'inset 0 0 0 1.5px rgba(37, 99, 235, 0.34)')
+              : props.selected
+                ? (isDesktop
+                    ? '0 0 0 5px rgba(37, 99, 235, 0.52), 0 14px 30px rgba(15, 23, 42, 0.28)'
+                    : '0 0 0 5px rgba(37, 99, 235, 0.22), 0 12px 24px rgba(37, 99, 235, 0.16)')
+                : 'none',
+          backdropFilter: (isMergeTarget || isSwapTarget || props.selected) && isDesktop ? 'blur(8px)' : undefined,
           transition: 'background-color .14s ease, box-shadow .14s ease, outline-color .14s ease',
           '& .desktop-grid-icon-surface': props.selected ? {
             transform: 'translateY(-3px) scale(1.03)',

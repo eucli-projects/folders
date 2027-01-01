@@ -29,11 +29,12 @@ type ScrollAreaProps = {
   onScroll?: React.UIEventHandler<HTMLDivElement>
   sx?: SxProps<Theme>
   tone?: 'glass' | 'surface'
+  viewportRef?: React.Ref<HTMLDivElement>
   viewportSx?: SxProps<Theme>
 }
 
 export const ScrollArea = React.forwardRef<HTMLDivElement, ScrollAreaProps>(function ScrollArea(props, forwardedRef): React.ReactNode {
-  const { ariaLabel, children, component = 'div', onClick, onContextMenu, onScroll, sx, tone = 'glass', viewportSx } = props
+  const { ariaLabel, children, component = 'div', onClick, onContextMenu, onScroll, sx, tone = 'glass', viewportRef: forwardedViewportRef, viewportSx } = props
   const rootRef = React.useRef<HTMLDivElement | null>(null)
   const viewportRef = React.useRef<HTMLDivElement | null>(null)
   const pointerInsideRef = React.useRef(false)
@@ -48,6 +49,14 @@ export const ScrollArea = React.forwardRef<HTMLDivElement, ScrollAreaProps>(func
     if (typeof forwardedRef === 'function') forwardedRef(node)
     else if (forwardedRef) forwardedRef.current = node
   }, [forwardedRef])
+
+  const setViewportNode = React.useCallback((node: HTMLDivElement | null) => {
+    viewportRef.current = node
+    if (typeof forwardedViewportRef === 'function') forwardedViewportRef(node)
+    else if (forwardedViewportRef) {
+      (forwardedViewportRef as React.MutableRefObject<HTMLDivElement | null>).current = node
+    }
+  }, [forwardedViewportRef])
 
   const showThumb = React.useCallback(() => {
     setVisible(true)
@@ -88,10 +97,32 @@ export const ScrollArea = React.forwardRef<HTMLDivElement, ScrollAreaProps>(func
 
     const resizeObserver = new ResizeObserver(scheduleMetrics)
     resizeObserver.observe(viewport)
-    if (viewport.firstElementChild) resizeObserver.observe(viewport.firstElementChild)
+    const observedChildren = new Set<Element>()
 
-    const mutationObserver = new MutationObserver(scheduleMetrics)
-    mutationObserver.observe(viewport, { childList: true, characterData: true, subtree: true })
+    const syncDirectChildren = () => {
+      const currentChildren = new Set(Array.from(viewport.children))
+      for (const existing of observedChildren) {
+        if (!currentChildren.has(existing)) {
+          resizeObserver.unobserve(existing)
+          observedChildren.delete(existing)
+        }
+      }
+      for (const child of currentChildren) {
+        if (!observedChildren.has(child)) {
+          resizeObserver.observe(child)
+          observedChildren.add(child)
+        }
+      }
+    }
+
+    syncDirectChildren()
+
+    // Observe only direct child list swaps so nested drag/icon updates never cause observer churn.
+    const mutationObserver = new MutationObserver(() => {
+      syncDirectChildren()
+      scheduleMetrics()
+    })
+    mutationObserver.observe(viewport, { childList: true })
     window.addEventListener('resize', scheduleMetrics)
 
     return () => {
@@ -181,7 +212,7 @@ export const ScrollArea = React.forwardRef<HTMLDivElement, ScrollAreaProps>(func
       ]}
     >
       <Box
-        ref={viewportRef}
+        ref={setViewportNode}
         onContextMenu={onContextMenu}
         onScroll={handleScroll}
         sx={[

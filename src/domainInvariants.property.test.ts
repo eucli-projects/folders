@@ -21,6 +21,15 @@ import {
   type GridNavDirection,
   type GridNavNode,
 } from './folder-grid/keyboardNavigation'
+import {
+  buildFolderGridLayoutMap,
+  findFolderGridOccupant,
+  folderGridSlot,
+  getFolderGridLayoutFromPixel,
+  getFolderGridPixelRect,
+  resolveFolderGridDragLayout,
+  type FolderGridLayoutSource,
+} from './folder-grid/layout'
 import { groupContainerCount, groupIdForPage, groupItemCount, itemHasGroup, itemMatchesGroup } from './groupMembership'
 import {
   rememberGroupSelection,
@@ -502,6 +511,118 @@ describe('属性 · 剪贴板文本与项目创建目标', () => {
               else expect(nextNode.x).toBe(currentNode.x)
             }
           }
+        },
+      ),
+      PROPERTY_OPTIONS,
+    )
+  })
+})
+
+describe('属性 · 自由网格单格对调与坐标双射不变量', () => {
+  it('任意同网格拖拽与外部投递序列下坐标始终无重叠且保持双射', () => {
+    const columnCountArb = fc.integer({ min: 1, max: 8 })
+    const initialItemsArb = fc.integer({ min: 1, max: 14 }).chain(count =>
+      fc.array(
+        fc.option(fc.record({ x: fc.nat({ max: 10 }), y: fc.nat({ max: 8 }) }), { nil: undefined }),
+        { minLength: count, maxLength: count },
+      ).map((layouts): FolderGridLayoutSource[] => layouts.map((layout, idx) => ({ id: `id-${idx}`, layout }))),
+    )
+    const opArb = fc.oneof(
+      fc.record({
+        kind: fc.constant('move' as const),
+        itemOffset: fc.nat({ max: 50 }),
+        x: fc.nat({ max: 10 }),
+        y: fc.nat({ max: 8 }),
+      }),
+      fc.record({
+        kind: fc.constant('external' as const),
+        x: fc.nat({ max: 10 }),
+        y: fc.nat({ max: 8 }),
+      }),
+    )
+
+    fc.assert(
+      fc.property(columnCountArb, initialItemsArb, fc.array(opArb, { minLength: 1, maxLength: 12 }), (columns, initialItems, ops) => {
+        let items = initialItems.map(item => ({ ...item }))
+        let layouts = buildFolderGridLayoutMap(items, columns)
+        let externalSeq = 0
+
+        for (const op of ops) {
+          if (op.kind === 'move') {
+            const active = items[op.itemOffset % items.length]
+            const target = { x: op.x % columns, y: op.y }
+            const origin = layouts.get(active.id)!
+            const occupantId = findFolderGridOccupant(layouts, active.id, target)
+            const next = resolveFolderGridDragLayout(items, layouts, active.id, target, columns)
+
+            // 1. 双射且零坐标重叠
+            expect(next.size).toBe(items.length)
+            const usedSlots = new Set<number>()
+            for (const [id, coord] of next) {
+              expect(coord.x).toBeGreaterThanOrEqual(0)
+              expect(coord.x).toBeLessThan(columns)
+              expect(coord.y).toBeGreaterThanOrEqual(0)
+              const slot = folderGridSlot(coord, columns)
+              expect(usedSlots.has(slot)).toBe(false)
+              usedSlots.add(slot)
+              // 2. 邻居稳定性：除 active 与单个被互换 occupant 外，其余所有图标原地不动
+              if (id !== active.id && id !== occupantId) {
+                expect(coord).toEqual(layouts.get(id))
+              }
+            }
+            expect(next.get(active.id)).toEqual(target)
+            if (occupantId) expect(next.get(occupantId)).toEqual(origin)
+            layouts = next
+          } else {
+            const extId = `ext-${externalSeq++}`
+            const target = { x: op.x % columns, y: op.y }
+            const occupantId = findFolderGridOccupant(layouts, extId, target)
+            const nextItems = [...items, { id: extId }]
+            const next = resolveFolderGridDragLayout(nextItems, layouts, extId, target, columns)
+
+            // 1. 双射且零坐标重叠
+            expect(next.size).toBe(nextItems.length)
+            const usedSlots = new Set<number>()
+            for (const [id, coord] of next) {
+              expect(coord.x).toBeGreaterThanOrEqual(0)
+              expect(coord.x).toBeLessThan(columns)
+              expect(coord.y).toBeGreaterThanOrEqual(0)
+              const slot = folderGridSlot(coord, columns)
+              expect(usedSlots.has(slot)).toBe(false)
+              usedSlots.add(slot)
+              // 2. 外部落位最多只挪动单个被挤占者，其余邻居纹丝不动
+              if (id !== extId && id !== occupantId) {
+                expect(coord).toEqual(layouts.get(id))
+              }
+            }
+            expect(next.get(extId)).toEqual(target)
+            items = nextItems
+            layouts = next
+          }
+        }
+      }),
+      PROPERTY_OPTIONS,
+    )
+  })
+
+  it('任意图标缩放与间距配置下像素坐标与网格坐标往返精确一致', () => {
+    const iconLayoutArb = fc.record({
+      rowGap: fc.integer({ min: DESKTOP_ICON_GAP_MIN, max: DESKTOP_ICON_GAP_MAX }),
+      columnGap: fc.integer({ min: DESKTOP_ICON_GAP_MIN, max: DESKTOP_ICON_GAP_MAX }),
+      iconScale: fc.integer({ min: Math.round(DESKTOP_ICON_SCALE_MIN * 20), max: Math.round(DESKTOP_ICON_SCALE_MAX * 20) }).map(v => v / 20),
+    })
+
+    fc.assert(
+      fc.property(
+        iconLayoutArb,
+        fc.integer({ min: 1, max: 10 }),
+        fc.nat({ max: 20 }),
+        fc.nat({ max: 40 }),
+        (iconLayout, columns, rawX, y) => {
+          const metrics = createFolderGridMetrics(iconLayout)
+          const coord = { x: rawX % columns, y }
+          const rect = getFolderGridPixelRect(coord, metrics)
+          expect(getFolderGridLayoutFromPixel(rect.left, rect.top, columns, metrics)).toEqual(coord)
         },
       ),
       PROPERTY_OPTIONS,

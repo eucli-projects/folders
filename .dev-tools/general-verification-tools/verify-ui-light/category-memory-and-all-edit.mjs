@@ -11,6 +11,8 @@
 //      never mutates or deletes the original item in the source category.
 // Each browser step runs through the native CDP page driver.
 
+import { sleep } from '../../common/node-cdp/index.mjs'
+
 async function selectCategoryStep(page, { label }) {
   await page.locator(`button[aria-label="${label}"]`).click()
   await page.waitForFunction(
@@ -122,16 +124,72 @@ async function verifyAllIsomorphismStep(page, params) {
   await desktopNewMenuItem.click()
   await dialog.waitFor()
   await dialog.locator('[aria-label="收藏类型"]').waitFor()
+  // 默认首位应为「网址」并默认选中
+  await dialog.locator('[aria-label="收藏类型"] button[aria-label="网址"][aria-pressed="true"]').waitFor()
+  const initialKindOrder = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('[aria-label="收藏类型"] button[data-target-kind-id]'))
+      .map(el => el.getAttribute('data-target-kind-id')),
+  )
+  if (initialKindOrder.join(',') !== 'url,folder,file') {
+    throw new Error(`「全部」默认收藏类型顺序应为 url,folder,file，实际 ${initialKindOrder.join(',')}`)
+  }
+  await dialog.locator('[aria-label="收藏类型"] button[aria-label="文件夹"]').click()
   await dialog.getByLabel('名称').fill(rightClickDirName)
   await dialog.getByLabel('路径').fill(rightClickDirPath)
   await dialog.getByRole('button', { name: '添加', exact: true }).click()
   await dialog.waitFor({ state: 'hidden' })
   await page.locator(`[aria-label="打开：${rightClickDirName}"]`).first().waitFor()
 
-  // b. Top-bar "新增" in "全部" -> toggle 收藏类型 to "网址" -> create URL item directly.
+  // b. Top-bar "新增" in "全部" -> 默认即为「网址」，同时验证拖拽重排收藏类型顺序并持久化。
   await button('新增').click()
   await dialog.waitFor()
-  await dialog.locator('[aria-label="收藏类型"] button[aria-label="网址"]').click()
+  await dialog.locator('[aria-label="收藏类型"] button[aria-label="网址"][aria-pressed="true"]').waitFor()
+  const pillCenters = await page.evaluate(() => {
+    const read = (id) => {
+      const rect = document.querySelector(`[aria-label="收藏类型"] button[data-target-kind-id="${id}"]`)?.getBoundingClientRect()
+      return rect ? { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) } : null
+    }
+    return { url: read('url'), folder: read('folder') }
+  })
+  if (!pillCenters.url || !pillCenters.folder) {
+    throw new Error('缺少收藏类型胶囊按钮坐标')
+  }
+  await page.mouse.move(pillCenters.folder.x, pillCenters.folder.y, { buttons: 0 })
+  await page.mouse.down(pillCenters.folder.x, pillCenters.folder.y)
+  for (let step = 1; step <= 8; step += 1) {
+    const x = Math.round(pillCenters.folder.x + (pillCenters.url.x - pillCenters.folder.x) * (step / 8))
+    await page.mouse.move(x, pillCenters.folder.y, { buttons: 1 })
+    await sleep(16)
+  }
+  await page.mouse.up(pillCenters.url.x, pillCenters.folder.y)
+  await page.waitForFunction(() => {
+    const ids = Array.from(document.querySelectorAll('[aria-label="收藏类型"] button[data-target-kind-id]'))
+      .map(el => el.getAttribute('data-target-kind-id'))
+    return ids.join(',') === 'folder,url,file'
+  })
+  await dialog.locator('[aria-label="收藏类型"] button[aria-label="文件夹"][aria-pressed="true"]').waitFor()
+  // 拖回「网址」到首位，恢复默认首位以便继续新增网址
+  const updatedCenters = await page.evaluate(() => {
+    const read = (id) => {
+      const rect = document.querySelector(`[aria-label="收藏类型"] button[data-target-kind-id="${id}"]`)?.getBoundingClientRect()
+      return rect ? { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) } : null
+    }
+    return { url: read('url'), folder: read('folder') }
+  })
+  await page.mouse.move(updatedCenters.url.x, updatedCenters.url.y, { buttons: 0 })
+  await page.mouse.down(updatedCenters.url.x, updatedCenters.url.y)
+  for (let step = 1; step <= 8; step += 1) {
+    const x = Math.round(updatedCenters.url.x + (updatedCenters.folder.x - updatedCenters.url.x) * (step / 8))
+    await page.mouse.move(x, updatedCenters.url.y, { buttons: 1 })
+    await sleep(16)
+  }
+  await page.mouse.up(updatedCenters.folder.x, updatedCenters.url.y)
+  await page.waitForFunction(() => {
+    const ids = Array.from(document.querySelectorAll('[aria-label="收藏类型"] button[data-target-kind-id]'))
+      .map(el => el.getAttribute('data-target-kind-id'))
+    return ids.join(',') === 'url,folder,file'
+  })
+  await dialog.locator('[aria-label="收藏类型"] button[aria-label="网址"][aria-pressed="true"]').waitFor()
   await dialog.getByLabel('名称').fill(topBarUrlName)
   await dialog.locator('input[placeholder*="https://"]').fill(`${website}/one`)
   await dialog.getByRole('button', { name: '添加', exact: true }).click()

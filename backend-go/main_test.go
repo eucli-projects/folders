@@ -739,6 +739,67 @@ func TestUIStateKeyboardNavOriginPersistsAndValidates(t *testing.T) {
 	}
 }
 
+func TestUIStateTargetKindOrderPersistsAndValidates(t *testing.T) {
+	svc := readyService(t)
+	initial, err := svc.readCollections()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedDefault := []string{"url", "folder", "file"}
+	if strings.Join(initial.UIState.TargetKindOrder, ",") != strings.Join(expectedDefault, ",") {
+		t.Fatalf("expected default targetKindOrder %v, got %v", expectedDefault, initial.UIState.TargetKindOrder)
+	}
+
+	customOrder := []string{"file", "url", "folder"}
+	saved, err := svc.saveUIState(foldersUIState{
+		ActiveCategoryID:  "all",
+		GroupIDByCategory: initial.UIState.GroupIDByCategory,
+		TargetKindOrder:   customOrder,
+	})
+	if err != nil {
+		t.Fatalf("save custom targetKindOrder: %v", err)
+	}
+	if strings.Join(saved.TargetKindOrder, ",") != strings.Join(customOrder, ",") {
+		t.Fatalf("expected saved targetKindOrder %v, got %v", customOrder, saved.TargetKindOrder)
+	}
+
+	// Saving UI state without targetKindOrder preserves the persisted order.
+	preserved, err := svc.saveUIState(foldersUIState{
+		ActiveCategoryID:  "folder",
+		GroupIDByCategory: initial.UIState.GroupIDByCategory,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(preserved.TargetKindOrder, ",") != strings.Join(customOrder, ",") {
+		t.Fatalf("expected omitted targetKindOrder to be preserved, got %v", preserved.TargetKindOrder)
+	}
+
+	// Workspace writes preserve targetKindOrder.
+	view, err := svc.addCollectionGroup("all", collectionGroup{ID: "work-order", Name: "排序测试组"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(view.UIState.TargetKindOrder, ",") != strings.Join(customOrder, ",") {
+		t.Fatalf("expected workspace write to preserve targetKindOrder, got %v", view.UIState.TargetKindOrder)
+	}
+
+	// Invalid permutations are rejected.
+	for _, invalid := range [][]string{
+		{"url", "folder"},
+		{"url", "url", "file"},
+		{"url", "folder", "unknown"},
+	} {
+		if _, err := svc.saveUIState(foldersUIState{
+			ActiveCategoryID:  "all",
+			GroupIDByCategory: initial.UIState.GroupIDByCategory,
+			TargetKindOrder:   invalid,
+		}); err == nil || !strings.Contains(err.Error(), "targetKindOrder") {
+			t.Fatalf("expected invalid targetKindOrder error for %v, got %v", invalid, err)
+		}
+	}
+}
+
 func TestUIStateSaveReconcilesStaleGroupsAndPersistsAllCategories(t *testing.T) {
 	svc := readyService(t)
 	if _, err := svc.addCollectionGroup("folder", collectionGroup{ID: "temp", Name: "临时"}); err != nil {

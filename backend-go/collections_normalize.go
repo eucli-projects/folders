@@ -35,8 +35,17 @@ func defaultCollectionsDoc() collectionsDoc {
 	}
 }
 
+func defaultTargetKindOrder() []string {
+	return []string{"url", "folder", "file"}
+}
+
 func defaultUIState(categories []categoryWorkspace) foldersUIState {
-	return foldersUIState{ActiveCategoryID: defaultCategoryID, GroupIDByCategory: defaultGroupIDByCategory(categories), KeyboardNavOrigin: defaultKeyboardNavOrigin}
+	return foldersUIState{
+		ActiveCategoryID:  defaultCategoryID,
+		GroupIDByCategory: defaultGroupIDByCategory(categories),
+		KeyboardNavOrigin: defaultKeyboardNavOrigin,
+		TargetKindOrder:   defaultTargetKindOrder(),
+	}
 }
 
 func defaultGroupIDByCategory(categories []categoryWorkspace) map[string]string {
@@ -137,7 +146,16 @@ func decodeUIState(input foldersUIStateInput) (foldersUIState, error) {
 	if input.KeyboardNavOrigin != nil {
 		keyboardNavOrigin = *input.KeyboardNavOrigin
 	}
-	return foldersUIState{ActiveCategoryID: *input.ActiveCategoryID, GroupIDByCategory: *input.GroupIDByCategory, KeyboardNavOrigin: keyboardNavOrigin}, nil
+	var targetKindOrder []string
+	if input.TargetKindOrder != nil {
+		targetKindOrder = append([]string(nil), (*input.TargetKindOrder)...)
+	}
+	return foldersUIState{
+		ActiveCategoryID:  *input.ActiveCategoryID,
+		GroupIDByCategory: *input.GroupIDByCategory,
+		KeyboardNavOrigin: keyboardNavOrigin,
+		TargetKindOrder:   targetKindOrder,
+	}, nil
 }
 
 func decodeCategoryWorkspace(input categoryWorkspaceInput) (categoryWorkspace, error) {

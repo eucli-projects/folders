@@ -1,51 +1,57 @@
 import * as React from 'react'
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded'
 import { Box, IconButton, Stack, TextField, Typography } from '@mui/material'
-import { ContainerGridCanvas, type ContainerGridApi, type ContainerGridDragEvent, type ContainerGridPlacement } from './folder-grid/ContainerGridCanvas'
-import { ScrollArea } from './shared/scroll-area'
-import type { FolderGridDragEndResult } from './folder-grid/useMuuriFolderGrid'
+import { ContainerGridCanvas, type ContainerGridApi } from './folder-grid/ContainerGridCanvas'
 import { DESKTOP_ICON_TITLE_SHADOW } from './folder-grid/desktopIconTokens'
+import type { UnifiedDragUiState } from './folder-grid/useUnifiedDesktopDrag'
+import { ScrollArea } from './shared/scroll-area'
 import type { CategoryWorkspaceView, CollectionContainer, CollectionItem } from './types'
 
 type Props = {
   assetUrl?(assetId: string): string | null
   container: CollectionContainer | null
   closeDisabled?: boolean
+  dragUiState?: UnifiedDragUiState | null
   dropTargetActive?: boolean
   doc: CategoryWorkspaceView
   hiddenItemId?: string
   keyboardSelectedItemId?: string | null
+  consumeSuppressedClick?(entryKey: string): boolean
+  shouldIgnoreBackdropClick?(): boolean
   onClose(): void
   onDismissContextMenu(): void
-  onItemDragCancel?(event: ContainerItemDragEvent): void
-  onItemDragEnd?(event: ContainerItemDragEvent, patches: ContainerGridPlacement[]): FolderGridDragEndResult | void
-  onItemDragMove?(event: ContainerItemDragEvent): void
-  onItemDragStart?(event: ContainerItemDragEvent): void
-  onLayoutCommit(patches: ContainerGridPlacement[]): void
+  onItemPointerDown?(containerId: string, item: CollectionItem, event: React.PointerEvent<HTMLElement>): void
   onBlankContextMenu(container: CollectionContainer, x: number, y: number): void
   onContextMenu(item: CollectionItem, x: number, y: number): void
   onOpenItem(item: CollectionItem): void
   onRemoveItem(item: CollectionItem): void
   onRename(container: CollectionContainer, name: string): Promise<void> | void
-  onGridReady?(containerId: string, instanceId: string, api: ContainerGridApi | null): void
+  onGridReady?(containerId: string, api: ContainerGridApi | null): void
   softClosed?: boolean
 }
 
-export type ContainerItemDragEvent = ContainerGridDragEvent & { boundary: DOMRect | null }
-
 export function ContainerOverlay(props: Props): React.ReactNode {
   const container = props.container
-  const { closeDisabled, onClose, onDismissContextMenu } = props
-  const instanceId = React.useId()
+  const { closeDisabled, onClose, onDismissContextMenu, shouldIgnoreBackdropClick } = props
   const panelRef = React.useRef<HTMLDivElement | null>(null)
+  const viewportRef = React.useRef<HTMLDivElement | null>(null)
   const [editingName, setEditingName] = React.useState(false)
   const [draftName, setDraftName] = React.useState('')
   const [savingName, setSavingName] = React.useState(false)
-  const items = React.useMemo(() => (container ? props.doc.items.filter(item => item.containerId === container.id && item.id !== props.hiddenItemId) : []), [container, props.doc.items, props.hiddenItemId])
+  const items = React.useMemo(
+    () => (container ? props.doc.items.filter(item => item.containerId === container.id && item.id !== props.hiddenItemId) : []),
+    [container, props.doc.items, props.hiddenItemId],
+  )
+
   const requestClose = React.useCallback(() => {
     onDismissContextMenu()
     if (!closeDisabled) onClose()
   }, [closeDisabled, onClose, onDismissContextMenu])
+
+  const handleBackdropClick: React.MouseEventHandler = () => {
+    if (shouldIgnoreBackdropClick?.()) return
+    requestClose()
+  }
 
   const dismissPanelClick: React.MouseEventHandler = event => {
     event.stopPropagation()
@@ -103,7 +109,7 @@ export function ContainerOverlay(props: Props): React.ReactNode {
       role="dialog"
       aria-modal="true"
       aria-labelledby="container-overlay-title"
-      onClick={requestClose}
+      onClick={handleBackdropClick}
       sx={{
         position: 'fixed',
         inset: 0,
@@ -118,7 +124,7 @@ export function ContainerOverlay(props: Props): React.ReactNode {
         WebkitBackdropFilter: 'blur(10px) saturate(0.82)',
         opacity: props.softClosed ? 0 : 1,
         pointerEvents: props.softClosed ? 'none' : 'auto',
-        transition: 'opacity .16s ease',
+        transition: 'opacity 180ms ease',
       }}
     >
       <Stack direction="row" alignItems="center" justifyContent="center" sx={{ position: 'relative', minHeight: 64 }}>
@@ -204,6 +210,7 @@ export function ContainerOverlay(props: Props): React.ReactNode {
 
       <ScrollArea
         ref={panelRef}
+        viewportRef={viewportRef}
         onClick={dismissPanelClick}
         onContextMenu={openBlankContextMenu}
         sx={{
@@ -218,29 +225,32 @@ export function ContainerOverlay(props: Props): React.ReactNode {
           boxShadow: '0 42px 90px rgba(2, 6, 23, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.78)',
           backdropFilter: 'blur(28px) saturate(1.04)',
           WebkitBackdropFilter: 'blur(28px) saturate(1.04)',
+          transform: props.softClosed ? 'scale(0.96)' : 'scale(1)',
+          transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
-        viewportSx={{ px: { xs: 2.5, sm: 7, lg: 10 }, py: { xs: 3, sm: 6 } }}
+        viewportSx={{ px: { xs: 2, sm: 3.5, lg: 4.5 }, py: { xs: 3, sm: 5 } }}
       >
-        {items.length || props.dropTargetActive ? (
+        {items.length || props.dropTargetActive || props.softClosed ? (
           <ContainerGridCanvas
             assetUrl={props.assetUrl}
+            containerId={container.id}
+            consumeSuppressedClick={props.consumeSuppressedClick}
+            dragUiState={props.dragUiState}
             dropTargetActive={props.dropTargetActive}
             items={items}
             keyboardSelectedItemId={props.keyboardSelectedItemId}
-            onDragCancel={event => props.onItemDragCancel?.(withBoundary(event, panelRef.current))}
-            onDragEnd={(event, patches) => props.onItemDragEnd?.(withBoundary(event, panelRef.current), patches)}
-            onDragMove={event => props.onItemDragMove?.(withBoundary(event, panelRef.current))}
-            onDragStart={event => props.onItemDragStart?.(withBoundary(event, panelRef.current))}
-            onLayoutCommit={props.onLayoutCommit}
+            panelRef={panelRef}
+            viewportRef={viewportRef}
+            onTilePointerDown={(item, event) => props.onItemPointerDown?.(container.id, item, event)}
             onContextMenu={props.onContextMenu}
             onOpenItem={props.onOpenItem}
             onRemoveItem={props.onRemoveItem}
-            onReady={api => props.onGridReady?.(container.id, instanceId, api)}
+            onReady={api => props.onGridReady?.(container.id, api)}
           />
         ) : (
           <Stack spacing={1.5} alignItems="center" justifyContent="center" sx={{ minHeight: 220, textAlign: 'center' }}>
             <Typography variant="h2" color="text.primary">这个收纳夹还是空的</Typography>
-            <Typography color="text.secondary">把桌面收藏项拖到这个收纳夹上停留，即可展开并放入。</Typography>
+            <Typography color="text.secondary">按住 Ctrl 把桌面收藏项拖到这个收纳夹上停留，即可展开并放入。</Typography>
           </Stack>
         )}
       </ScrollArea>
@@ -250,8 +260,4 @@ export function ContainerOverlay(props: Props): React.ReactNode {
 
 function isContainerGridItemTarget(target: EventTarget | null): boolean {
   return target instanceof Element && Boolean(target.closest('[data-container-grid-item]'))
-}
-
-function withBoundary(event: ContainerGridDragEvent, panel: HTMLDivElement | null): ContainerItemDragEvent {
-  return { ...event, boundary: panel?.getBoundingClientRect() || null }
 }

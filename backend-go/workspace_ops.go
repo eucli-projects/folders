@@ -275,10 +275,19 @@ func reconcileUIStateForSave(raw foldersUIState, current foldersUIState, categor
 	if err != nil {
 		return foldersUIState{}, err
 	}
+	rawTargetKindOrder := raw.TargetKindOrder
+	if len(rawTargetKindOrder) == 0 {
+		rawTargetKindOrder = current.TargetKindOrder
+	}
+	targetKindOrder, err := normalizeTargetKindOrder(rawTargetKindOrder)
+	if err != nil {
+		return foldersUIState{}, err
+	}
 	return foldersUIState{
 		ActiveCategoryID:  activeCategoryID,
 		GroupIDByCategory: groupIDByCategory,
 		KeyboardNavOrigin: keyboardNavOrigin,
+		TargetKindOrder:   targetKindOrder,
 	}, nil
 }
 
@@ -331,7 +340,40 @@ func normalizeUIStateWithWorkspaces(raw foldersUIState, categories []categoryWor
 	if err != nil {
 		return foldersUIState{}, err
 	}
-	return foldersUIState{ActiveCategoryID: activeCategoryID, GroupIDByCategory: groupIDByCategory, KeyboardNavOrigin: keyboardNavOrigin}, nil
+	targetKindOrder, err := normalizeTargetKindOrder(raw.TargetKindOrder)
+	if err != nil {
+		return foldersUIState{}, err
+	}
+	return foldersUIState{
+		ActiveCategoryID:  activeCategoryID,
+		GroupIDByCategory: groupIDByCategory,
+		KeyboardNavOrigin: keyboardNavOrigin,
+		TargetKindOrder:   targetKindOrder,
+	}, nil
+}
+
+func normalizeTargetKindOrder(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return defaultTargetKindOrder(), nil
+	}
+	defaults := defaultTargetKindOrder()
+	if len(raw) != len(defaults) {
+		return nil, fmt.Errorf("uiState targetKindOrder length is invalid: %v", raw)
+	}
+	seen := make(map[string]bool, len(defaults))
+	normalized := make([]string, 0, len(defaults))
+	for _, entry := range raw {
+		kind := strings.ToLower(strings.TrimSpace(entry))
+		if kind != "url" && kind != "folder" && kind != "file" {
+			return nil, fmt.Errorf("uiState targetKindOrder contains invalid kind: %s", strings.TrimSpace(entry))
+		}
+		if seen[kind] {
+			return nil, fmt.Errorf("uiState targetKindOrder contains duplicate kind: %s", kind)
+		}
+		seen[kind] = true
+		normalized = append(normalized, kind)
+	}
+	return normalized, nil
 }
 
 func normalizeKeyboardNavOrigin(raw string) (string, error) {
@@ -355,7 +397,12 @@ func viewHasNoGroups(categoryID string, workspaceByCategory map[string]categoryW
 }
 
 func uiStateWithWorkspaceSelection(raw foldersUIState, workspace categoryWorkspace) (foldersUIState, error) {
-	next := foldersUIState{ActiveCategoryID: raw.ActiveCategoryID, GroupIDByCategory: map[string]string{}, KeyboardNavOrigin: raw.KeyboardNavOrigin}
+	next := foldersUIState{
+		ActiveCategoryID:  raw.ActiveCategoryID,
+		GroupIDByCategory: map[string]string{},
+		KeyboardNavOrigin: raw.KeyboardNavOrigin,
+		TargetKindOrder:   append([]string(nil), raw.TargetKindOrder...),
+	}
 	for categoryID, groupID := range raw.GroupIDByCategory {
 		next.GroupIDByCategory[categoryID] = groupID
 	}

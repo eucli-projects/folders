@@ -1,7 +1,7 @@
 import type { CategoryWorkspace, CategoryWorkspaceView, CollectionCategoryId, CollectionItem, CollectionItemFormState, CollectionsDoc, CollectionTargetKind, ContainerFormState, FoldersUiState, FwLaunchInfo, GroupFormState } from './types'
 import { DEFAULT_DESKTOP_ICON_LAYOUT } from './folder-grid/iconLayout'
 import { emptyIconAppearanceState, iconAppearanceStateForItem } from './iconAppearanceModel'
-import { ALL_CATEGORY_ID, DEFAULT_CATEGORY_ORDER, itemTargetValue } from './categoryRegistry'
+import { ALL_CATEGORY_ID, DEFAULT_CATEGORY_ORDER, DEFAULT_TARGET_KIND_ORDER, itemTargetValue } from './categoryRegistry'
 
 export { deriveNameFromTarget } from './targetNaming'
 
@@ -11,6 +11,7 @@ export const DEFAULT_UI_STATE: FoldersUiState = {
   activeCategoryId: DEFAULT_VIEW_CATEGORY_ID,
   groupIdByCategory: { all: DEFAULT_GROUP_ID, folder: DEFAULT_GROUP_ID, url: DEFAULT_GROUP_ID, file: DEFAULT_GROUP_ID },
   keyboardNavOrigin: 'top-left',
+  targetKindOrder: [...DEFAULT_TARGET_KIND_ORDER],
 }
 export const DEFAULT_LAUNCH_INFO: FwLaunchInfo = { launched: false, standalone: true, mode: 'standalone' }
 

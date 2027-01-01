@@ -60,6 +60,11 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
   const [gridNode, setGridNode] = React.useState<HTMLDivElement | null>(null)
   const [containerWidth, setContainerWidth] = React.useState(0)
 
+  const handleMeasureRef = React.useCallback((node: HTMLDivElement | null) => {
+    setMeasureNode(node)
+    setContainerWidth(node ? Math.max(0, node.clientWidth) : 0)
+  }, [])
+
   React.useLayoutEffect(() => {
     if (!measureNode) {
       setContainerWidth(0)
@@ -138,7 +143,7 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
 
   return (
     <Box
-      ref={setMeasureNode}
+      ref={handleMeasureRef}
       sx={{
         width: '100%',
         minHeight: Math.max(canvasHeight, 230),
@@ -216,7 +221,7 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
         </Box>
       ) : null}
 
-      {props.items.map(item => {
+      {containerWidth > 0 ? props.items.map(item => {
         const baseLayout = baseLayouts.get(item.id)
         if (!baseLayout) return null
         const isDragged = draggedOwnItemId === item.id
@@ -260,7 +265,7 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
             />
           </Box>
         )
-      })}
+      }) : null}
       </Box>
     </Box>
   )

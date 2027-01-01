@@ -11,6 +11,8 @@
 //      never mutates or deletes the original item in the source category.
 // Each browser step runs through the native CDP page driver.
 
+import { sleep } from '../../common/node-cdp/index.mjs'
+
 async function selectCategoryStep(page, { label }) {
   await page.locator(`button[aria-label="${label}"]`).click()
   await page.waitForFunction(
@@ -154,9 +156,10 @@ async function verifyAllIsomorphismStep(page, params) {
   }
   await page.mouse.move(pillCenters.folder.x, pillCenters.folder.y, { buttons: 0 })
   await page.mouse.down(pillCenters.folder.x, pillCenters.folder.y)
-  for (let step = 1; step <= 6; step += 1) {
-    const x = Math.round(pillCenters.folder.x + (pillCenters.url.x - pillCenters.folder.x) * (step / 6))
+  for (let step = 1; step <= 8; step += 1) {
+    const x = Math.round(pillCenters.folder.x + (pillCenters.url.x - pillCenters.folder.x) * (step / 8))
     await page.mouse.move(x, pillCenters.folder.y, { buttons: 1 })
+    await sleep(16)
   }
   await page.mouse.up(pillCenters.url.x, pillCenters.folder.y)
   await page.waitForFunction(() => {
@@ -175,9 +178,10 @@ async function verifyAllIsomorphismStep(page, params) {
   })
   await page.mouse.move(updatedCenters.url.x, updatedCenters.url.y, { buttons: 0 })
   await page.mouse.down(updatedCenters.url.x, updatedCenters.url.y)
-  for (let step = 1; step <= 6; step += 1) {
-    const x = Math.round(updatedCenters.url.x + (updatedCenters.folder.x - updatedCenters.url.x) * (step / 6))
+  for (let step = 1; step <= 8; step += 1) {
+    const x = Math.round(updatedCenters.url.x + (updatedCenters.folder.x - updatedCenters.url.x) * (step / 8))
     await page.mouse.move(x, updatedCenters.url.y, { buttons: 1 })
+    await sleep(16)
   }
   await page.mouse.up(updatedCenters.folder.x, updatedCenters.url.y)
   await page.waitForFunction(() => {

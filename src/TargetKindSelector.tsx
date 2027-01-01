@@ -67,6 +67,7 @@ export function TargetKindSelector(props: Props): React.ReactNode {
                         component="button"
                         type="button"
                         disabled={disabled}
+                        {...handleProps}
                         aria-label={kind.label}
                         aria-pressed={selected}
                         data-target-kind-id={kind.id}
@@ -74,7 +75,6 @@ export function TargetKindSelector(props: Props): React.ReactNode {
                         onClick={() => {
                           if (!isDragging && value !== kind.id) onChange(kind.id)
                         }}
-                        {...handleProps}
                         sx={theme => ({
                           display: 'inline-flex',
                           alignItems: 'center',

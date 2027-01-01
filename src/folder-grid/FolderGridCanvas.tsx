@@ -92,6 +92,11 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
   const [containerWidth, setContainerWidth] = React.useState(0)
   const viewportRef = React.useRef<HTMLDivElement | null>(null)
 
+  const handleMeasureRef = React.useCallback((node: HTMLDivElement | null) => {
+    setMeasureNode(node)
+    setContainerWidth(node ? Math.max(0, node.clientWidth) : 0)
+  }, [])
+
   React.useLayoutEffect(() => {
     if (!measureNode) {
       setContainerWidth(0)
@@ -188,7 +193,7 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
       viewportSx={{ px: { xs: 1, sm: 1.5 }, pb: { xs: 1.5, sm: 2 }, pt: 1 }}
       onContextMenu={openDesktopContextMenu}
     >
-      <Box ref={setMeasureNode} sx={{ width: '100%' }}>
+      <Box ref={handleMeasureRef} sx={{ width: '100%' }}>
         <Box
           ref={setGridNode}
           sx={{
@@ -258,7 +263,7 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
           </Box>
         ) : null}
 
-        {props.entries.map(entry => {
+        {containerWidth > 0 ? props.entries.map(entry => {
           const key = desktopEntryKey(entry.kind, entry.id)
           const baseLayout = baseLayouts.get(key)
           if (!baseLayout) return null
@@ -306,7 +311,7 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
               />
             </Box>
           )
-        })}
+        }) : null}
         </Box>
       </Box>
     </ScrollArea>
